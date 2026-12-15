@@ -123,11 +123,12 @@ It is anonymous because the header is returned regardless of permissions. Only t
 |---|---|---|
 | `ListBuckets` | ListBuckets | `MaxBuckets` and `ContinuationToken`. Carries `BucketRegion` |
 | `List` | ListObjectsV2 | Sends `EncodingType=url` and decodes keys, the prefix and common prefixes with `url.QueryUnescape` (`+` is a space, as the aws CLI does) |
-| `ListVersions` | ListObjectVersions | `KeyMarker` and `VersionIdMarker` become one token as JSON. `NextKeyMarker` is encoded too, so it is decoded before it goes in |
+| `ListVersions` | ListObjectVersions | `KeyMarker` and `VersionIdMarker` become one token as JSON. `NextKeyMarker` is encoded too, so it is decoded before it goes in. The body is read by our own code (see below) |
 | `Stat` | HeadObject | Without a storage class header, it is `STANDARD` |
 | `Open` | GetObject | `IfMatch` (ETag), `Range`. `VersionId` only when the caller named a version (see below). A whole read uses the SDK's checksum validation. The SDK does not validate composite checksums of multipart uploads or objects without a checksum, so those get only the size comparison |
 
 - When no version was named, the versionId that `Stat` returned is not sent with `Open`. Sending it needs `s3:GetObjectVersion` even for the current version, so a principal with only `s3:GetObject` could not read (measured on two public buckets: 200 without it, 403 with it). `IfMatch` reveals a change during the read. If the object is overwritten with the same content between `Stat` and `Open`, the `version` in the response is the one before the overwrite, but the content is the same
+- `ListObjectVersions` answers are read from the XML by our own code, not from what the SDK read. Each time a run of `Version` or `DeleteMarker` starts again, the SDK (service/s3 v1.119.0) drops the earlier entries of that kind (measured: a version, a delete marker and a version become 2 entries). S3 mixes the two. `ListObjectsV2` has the same weakness, so a `KeyCount` that differs from the keys plus the common prefixes is `upstream_error`
 - If a single key cannot be decoded, the page is `upstream_error`. A wrong key is never returned
 - The option that accepts charges (`RequestPayer`) is set on no call
 - HeadObject errors have no body. On 400, 403 and 404 only, one GetObject with `Range: bytes=0-0` goes to the same target and the code is read from the error body. Only a code from a GET that answered 400, 403, 404 or 405 is used. For anything else (success, 416, 5xx, 429, a transport failure), only the HEAD status is mapped

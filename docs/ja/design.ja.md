@@ -122,11 +122,12 @@ type Store interface {
 |---|---|---|
 | `ListBuckets` | ListBuckets | `MaxBuckets` と `ContinuationToken`。`BucketRegion` を載せる |
 | `List` | ListObjectsV2 | `EncodingType=url` を付け、キー・接頭辞・共通接頭辞を `url.QueryUnescape` で戻す（`+` は空白。aws CLI の実装と同じ） |
-| `ListVersions` | ListObjectVersions | 続きは `KeyMarker` と `VersionIdMarker` の 2 つを JSON にして 1 つのトークンにする。`NextKeyMarker` も符号化の対象なので、復号してから入れる |
+| `ListVersions` | ListObjectVersions | 続きは `KeyMarker` と `VersionIdMarker` の 2 つを JSON にして 1 つのトークンにする。`NextKeyMarker` も符号化の対象なので、復号してから入れる。応答の本文は自分で読む（下記） |
 | `Stat` | HeadObject | ストレージクラスのヘッダが無ければ `STANDARD` |
 | `Open` | GetObject | `IfMatch`（ETag）、`Range`。`VersionId` は、呼び出し元が版を指定したときだけ付ける（下記）。全体を取るときは SDK のチェックサム検証を使う。分割で上げたオブジェクトの複合チェックサムと、チェックサムの無いオブジェクトは SDK が検証しないので、大きさの比較だけになる |
 
 - 版の指定が無いときに、`Stat` が返した versionId を `Open` に付けない。付けると、現行の版でも `s3:GetObjectVersion` が要り、`s3:GetObject` だけを持つ主体が読めなくなる（公開バケット 2 つで実測: 付けなければ 200、付けると 403）。読む途中の変更は `IfMatch` で分かる。`Stat` と `Open` の間に同じ中身で上書きされると、応答の `version` は上書きの前のものになるが、中身は同じである
+- `ListObjectVersions` の一覧は、SDK が読んだ結果を使わず、応答の XML を自分で読む。SDK（service/s3 v1.119.0）は、`Version` か `DeleteMarker` の並びが途切れて再び現れるたびに、その種類のそれまでの項目を捨てる（実測: 版・削除マーカー・版の 3 件が 2 件になる）。S3 はこの 2 つを混ぜて返す。`ListObjectsV2` にも同じ弱点があるので、`KeyCount` がキーと共通接頭辞の合計と違えば `upstream_error` にする
 - 復号できないキーが 1 つでもあれば、そのページを `upstream_error` にする。誤ったキーは返さない
 - 課金を引き受ける指定（`RequestPayer`）は、どの呼び出しにも付けない
 - HeadObject の誤りには本文が無い。400・403・404 のときだけ、同じ対象に `Range: bytes=0-0` の GetObject を 1 回送り、誤りの本文からコードを読む。使うのは、GET が 400・403・404・405 を返したときのコードだけである。それ以外（成功・416・5xx・429・通信の失敗）なら、HEAD のステータスだけで写像する
