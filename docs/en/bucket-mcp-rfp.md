@@ -188,6 +188,7 @@ interactive CLI client for one service (cli-series) nor a security-investigation
 - **Version listing included** (user's decision): `list_object_versions` is in v1
 - **download does not overwrite by default**; allowed with `overwrite`. Default limit 1 GiB
 - **GCP credentials: ADC + service-account impersonation**: an agent-only read principal without a key file on disk; service-account key files are not accepted
+- **Service-account key files, reconsidered** (2026-12-16, the user's decision): accepting them was considered for machines without `gcloud` and for unattended use, and they stay out. Google Cloud needs a sign-in with `gcloud`
 - **AWS credentials: a profile name in config**: key environment variables are not read (so the launching environment cannot change the principal)
 - **Default bounds** as recommended (read 64 KiB / 1 MiB; lists 1,000 / 10,000 entries)
 - **Test buckets** newly created in both AWS and GCP
