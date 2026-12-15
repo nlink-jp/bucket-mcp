@@ -165,7 +165,7 @@ interactive CLI client for one service (cli-series) nor a security-investigation
 
 - S3 ListObjectsV2 / ListObjectVersions return at most 1,000 entries per page; GCS objects.list also caps page size. Both are walked with continuation tokens
 - S3 objects in Glacier Flexible Retrieval / Deep Archive cannot be fetched with GetObject until restored; returned as a structured error (GCS Archive class is readable immediately but retrieval is charged)
-- Requester Pays buckets are out of scope; the response when no payer header is sent is in the [Phase 1 measurements](work/phase1-measurement.md) (the authenticated S3 answer is not measured yet)
+- Requester Pays buckets are out of scope; the response when no payer header is sent is in the [Phase 1 measurements](work/phase1-measurement.md)
 - GCS can return 404 for every call when ADC holds a stale `quota_project_id` (Vertex AI is unaffected); bucket-mcp sends no quota project, so it is unaffected
 - S3 buckets belong to a region; a request to the wrong region is redirected or fails, so the bucket's region must be resolved
 - Request charges on both clouds (list and get are billed per request) and egress; the default bounds also cap the cost of mistaken agent calls

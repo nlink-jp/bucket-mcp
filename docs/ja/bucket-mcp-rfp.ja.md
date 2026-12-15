@@ -162,7 +162,7 @@ Reason: 組織の MCP サーバ（bigquery-mcp、data-toolbox-mcp、splunk-mcp �
 
 - S3 の ListObjectsV2 / ListObjectVersions は 1 ページ最大 1,000 件。GCS の objects.list も 1 ページの件数に上限がある。どちらも続きのトークンでたどる
 - S3 の Glacier Flexible Retrieval / Deep Archive などのオブジェクトは、復元しないと GetObject できない。構造化エラーで返す（GCS の Archive クラスは即時に読めるが、取り出しに料金がかかる）
-- Requester Pays のバケットは対象外。課金ヘッダを付けない場合の応答は [Phase 1 の実測](work/phase1-measurement.ja.md) にある（S3 の認証済みの応答は未測定）
+- Requester Pays のバケットは対象外。課金ヘッダを付けない場合の応答は [Phase 1 の実測](work/phase1-measurement.ja.md) にある
 - GCS は、ADC に古い `quota_project_id` が残っていると、すべての呼び出しが 404 になることがある（Vertex AI は影響を受けない）。bucket-mcp は quota project を送らないので影響を受けない
 - S3 のバケットはリージョンに属する。違うリージョンへの要求はリダイレクトまたはエラーになるので、バケットのリージョンを解決する
 - 両クラウドのリクエスト料金（一覧・取得は件数で課金される）と通信料。上限の既定値は、エージェントの誤った呼び出しの費用を抑える役も持つ

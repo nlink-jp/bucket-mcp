@@ -164,17 +164,20 @@ deny the sandbox writes to them.
 | 2 | All `AWS_*` variables and `GOOGLE_APPLICATION_CREDENTIALS` are ignored; ADC must be `authorized_user`. EC2 and GCE metadata are not used either. AssumeRole profiles using `credential_source` do not work | §4.3 |
 | 3 | `list_buckets` also takes `max_entries` and `continuation_token` | Same bounds and accounting as the other lists |
 | 4 | `download_object` always saves to `<work_dir>/bucket-mcp/<filename>` | §4.4 |
-| 5 | S3 Requester Pays is reported as `access_denied`, named as one possible cause, not with its own code | S3 documents a 403 AccessDenied, indistinguishable from other missing permissions. The authenticated answer is not measured yet (§7) |
+| 5 | S3 Requester Pays is reported as `access_denied`, named as one possible cause, not with its own code | S3 documents a 403 AccessDenied, indistinguishable from other missing permissions. The authenticated answer is the same (§7) |
 | 6 | The token obtained by impersonation has the scope `devstorage.read_only`. The RFP's "never narrow the scopes" is about ADC, and that does not change | This API requires a scope, and this one is enough for reading |
 | 7 | A list can stop on size (4 MiB) or the number of requests before `max_entries` | Keeps the response within one MCP line |
 | 8 | More items are out of scope (§8) | As listed there |
 
-## 7. Not measured yet
+## 7. Measured after the design
 
-- **The body S3 returns for an authenticated request to a Requester Pays bucket without the charge header**: the AWS SSO
-  session on this machine has expired, so it could not be measured. Anonymously it was 403 AccessDenied. If a
-  distinguishing mark exists, this becomes its own code (`requester_pays`)
-- **Real responses for versions, gzip, archive classes and KMS**: checked on the Phase 3 test buckets
+These could not be measured when this was designed. Neither answer changes the design.
+
+- **The body S3 returns for an authenticated request to a Requester Pays bucket without the charge header**: 403
+  `AccessDenied` with only the message "Access Denied". It cannot be told from other missing permissions, so it gets no
+  code of its own ([measurement](work/phase1-measurement.md))
+- **Real responses for versions, gzip, archive classes and KMS**: checked on the test buckets
+  ([record](work/phase3-check.md))
 
 ## 8. Out of scope
 

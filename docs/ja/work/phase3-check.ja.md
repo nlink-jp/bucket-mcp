@@ -3,7 +3,8 @@
 > Date: 2026-12-16
 > 対象: `make live`（`internal/live`）。バケットと主体は `scripts/live` で作った
 
-サーバは、ビルドした実行ファイルを stdio で動かした。正解は、同じ主体で動かした aws CLI の結果から取った。
+サーバは、ビルドした実行ファイルを stdio で動かした。正解は、同じ主体で動かした aws CLI・
+gcloud storage・JSON API（`curl`）の結果から取った。
 
 ## S3
 
@@ -25,4 +26,21 @@
 
 ## GCS
 
-まだ確かめていない。
+主体は、試験用バケットに `roles/storage.objectViewer` だけを持つサービスアカウント。利用者の ADC から
+`impersonate_service_account` で成り代わった。
+
+| 確かめたこと | 結果 |
+|---|---|
+| 現行のオブジェクト 10 個の一覧を、1・2・3・7・1,000 件ずつ取ってつなぐ | どれも作ったキーと、順序も含めて一致。特殊なキーは S3 と同じ |
+| 版 13 個（現行でないもの 3 個を含む）の一覧を、1・2・3・5・1,000 件ずつ | gcloud storage と同じ集合。どの件数でも同じ順序 |
+| すべての版の download | sha256 と大きさが JSON API で取ったものと一致。9 MiB、0 バイト、gzip（展開されない）、アーカイブ層を含む |
+| `read_object` | 複数ページの日本語の文章、0 バイト、特殊なキーが読めた。gzip は `compressed`、バイナリは `not_text` |
+| アーカイブ層（ARCHIVE） | ほかの層と同じく、そのまま読めた |
+| 削除されたオブジェクト | `not_found` |
+| バケットの一覧 | 権限が無いので `access_denied`、`required_permission: storage.buckets.list` |
+| 同じ主体での書き込み | GCS が `storage.objects.create` の不足で拒んだ |
+
+## 確かめていないこと
+
+- Windows での動作
+- サインインの期限切れのときの GCS の応答（模擬の認証サーバでは確かめた）

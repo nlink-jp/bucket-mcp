@@ -3,7 +3,8 @@
 > Date: 2026-12-16
 > What ran: `make live` (`internal/live`). `scripts/live` made the bucket and the principal
 
-The server was the built binary, over stdio. What is right was taken from the aws CLI, acting as the same principal.
+The server was the built binary, over stdio. What is right was taken from the aws CLI, gcloud storage
+and the JSON API (`curl`), acting as the same principal.
 
 ## S3
 
@@ -25,4 +26,21 @@ profile's `role_arn` and `source_profile`.
 
 ## GCS
 
-Not checked yet.
+The principal is a service account with only `roles/storage.objectViewer` on the test bucket. The server acted as it
+from the user's ADC, through `impersonate_service_account`.
+
+| Checked | Result |
+|---|---|
+| The list of the 10 current objects, 1, 2, 3, 7 and 1,000 at a time, joined | Each equals the keys that were made, in order. The special keys are those of S3 |
+| The list of the 13 versions (3 of them not current), 1, 2, 3, 5 and 1,000 at a time | The same set as gcloud storage, and the same order at every size |
+| Downloading every version | SHA-256 and size equal what the JSON API returned. Includes 9 MiB, 0 bytes, gzip (not decompressed) and the archive class |
+| `read_object` | Read Japanese text over several pages, 0 bytes, and the special keys. gzip is `compressed`, binary is `not_text` |
+| The archive class (ARCHIVE) | Reads as any other class |
+| A deleted object | `not_found` |
+| Listing buckets | `access_denied` with `required_permission: storage.buckets.list`, which the account does not have |
+| Writing as the same principal | GCS refused it for want of `storage.objects.create` |
+
+## Not checked
+
+- Running on Windows
+- GCS when the sign-in has expired (checked against a mock token service only)

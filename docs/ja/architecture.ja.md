@@ -158,16 +158,18 @@ work_dir の判定（pathguard）は、プロジェクトの中の `.claude` を
 | 2 | `AWS_*` と `GOOGLE_APPLICATION_CREDENTIALS` をすべて無視し、ADC は `authorized_user` だけを受ける。EC2・GCE のメタデータも使わない。`credential_source` を使う AssumeRole のプロファイルは動かない | §4.3 |
 | 3 | `list_buckets` にも `max_entries` と `continuation_token` を付ける | 上限と計上を、ほかの一覧と揃える |
 | 4 | `download_object` の保存先を `<work_dir>/bucket-mcp/<filename>` に固定する | §4.4 |
-| 5 | S3 の Requester Pays は、専用のコードでなく `access_denied` で返し、考えられる理由の 1 つとして挙げる | S3 の文書では 403 AccessDenied で、ほかの権限不足と区別できない。認証済みの応答は未測定（§7） |
+| 5 | S3 の Requester Pays は、専用のコードでなく `access_denied` で返し、考えられる理由の 1 つとして挙げる | S3 の文書では 403 AccessDenied で、ほかの権限不足と区別できない。認証済みの応答も同じだった（§7） |
 | 6 | 成り代わりで得るトークンのスコープは `devstorage.read_only` にする。RFP の「スコープを狭めない」は ADC のもので、こちらは変えない | この API はスコープの指定が必須で、読み取りにはこれで足りる |
 | 7 | 一覧は、`max_entries` の前に大きさ（4 MiB）か要求回数で止まることがある | 応答を MCP の 1 行の上限に収める |
 | 8 | 対象外を足す（§8） | 下の一覧のとおり |
 
-## 7. 未測定の事項
+## 7. 実装の後に測った事項
 
-- **S3 の Requester Pays に、認証済みで課金ヘッダなしに送ったときの本文**: この機械の AWS の SSO が期限切れで測れていない。
-  匿名では 403 AccessDenied だった。区別できる印があると分かれば、専用のコード（`requester_pays`）に変える
-- **版・gzip・アーカイブ層・KMS の実物の応答**: Phase 3 の試験用バケットで確かめる
+設計の時点では測れていなかった。どちらも、設計を変える結果ではなかった。
+
+- **S3 の Requester Pays に、認証済みで課金ヘッダなしに送ったときの本文**: 403 `AccessDenied` で、文言は
+  「Access Denied」だけ。ほかの権限不足と見分けられないので、専用のコードは作らない（[実測](work/phase1-measurement.ja.md)）
+- **版・gzip・アーカイブ層・KMS の実物の応答**: 試験用バケットで確かめた（[記録](work/phase3-check.ja.md)）
 
 ## 8. 対象外
 
