@@ -229,7 +229,7 @@ If the object changes between pages, `etag` or `version` changes. Passing `versi
 
 Arguments: `uri` (required), `work_dir` (required), `version`, `filename`, `overwrite` (default false).
 
-1. Resolve and judge work_dir (mcptool/workdir). The protected places gain the config file in use and the default config directory. The directory of a config named with `--config` is added only when it is called `bucket-mcp`: a download writes only directly under a directory of that name, so it cannot reach a config anywhere else. Adding it always would let a config directly under the home directory close every work_dir below it
+1. Resolve and judge work_dir (mcptool/workdir). The protected places gain the config file in use and the default config directory. The directory of a config named with `--config` is added only when it is called `bucket-mcp` (and when the config is a link, so is the directory it leads to, on the same condition): a download writes only directly under a directory of that name, so it cannot reach a config anywhere else. Adding it always would let a config directly under the home directory close every work_dir below it
 2. Decide the file name (§9.1). An unusable name is refused here
 3. Open the destination. If `overwrite` is false and the name exists, `file_exists`
 4. Call `Stat`. If `size` exceeds `download_max_bytes`, `too_large` (`details.size`, `details.max`)

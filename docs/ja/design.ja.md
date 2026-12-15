@@ -228,7 +228,7 @@ annotations は、`download_object` だけ `readOnlyHint: false`・`destructiveH
 
 引数は `uri`（必須）、`work_dir`（必須）、`version`、`filename`、`overwrite`（既定 false）。
 
-1. work_dir を決め、判定する（mcptool/workdir）。保護する場所に、使っている config のファイルと、既定の config のディレクトリを加える。`--config` で指した config のディレクトリは、名前が `bucket-mcp` のときだけ加える。download が書くのは `bucket-mcp` という名前のディレクトリの直下だけなので、それ以外の場所にある config には届かない。無条件に加えると、ホームの直下に置いた config が、ホームの下のすべての work_dir を使えなくする
+1. work_dir を決め、判定する（mcptool/workdir）。保護する場所に、使っている config のファイルと、既定の config のディレクトリを加える。`--config` で指した config のディレクトリは、名前が `bucket-mcp` のときだけ加える（config がリンクなら、リンク先のディレクトリも同じように扱う）。download が書くのは `bucket-mcp` という名前のディレクトリの直下だけなので、それ以外の場所にある config には届かない。無条件に加えると、ホームの直下に置いた config が、ホームの下のすべての work_dir を使えなくする
 2. 保存名を決める（§9.1）。名前が使えなければ、ここで断る
 3. 保存先を開き、`overwrite` が偽で同名があれば `file_exists`
 4. `Stat` する。`size` が `download_max_bytes` を超えれば `too_large`（`details.size`・`details.max`）

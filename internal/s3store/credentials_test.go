@@ -280,3 +280,15 @@ func TestTheLoadedConfig(t *testing.T) {
 		}
 	}
 }
+
+// A file that cannot be written is not a connection that failed, although the
+// system's error number has the methods of a net.Error.
+func TestAFileErrorIsNotTransport(t *testing.T) {
+	dir := t.TempDir()
+	_, open := os.Open(filepath.Join(dir, "none"))
+	for _, err := range []error{open, os.Rename(filepath.Join(dir, "none"), filepath.Join(dir, "b"))} {
+		if err == nil || isTransport(fmt.Errorf("wrapped: %w", err)) {
+			t.Errorf("%T: %v", err, err)
+		}
+	}
+}

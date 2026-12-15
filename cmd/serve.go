@@ -85,12 +85,19 @@ func ownPlaces(configPath string) []string {
 	if p, err := config.DefaultPath(); err == nil {
 		own = append(own, filepath.Dir(p))
 	}
-	dir := filepath.Dir(configPath)
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
+	// The config may be a link, and so may its directory: the configs beside
+	// the link and beside what it leads to are both out of reach.
+	dirs := []string{filepath.Dir(configPath)}
+	if real, err := filepath.EvalSymlinks(configPath); err == nil {
+		dirs = append(dirs, filepath.Dir(real))
 	}
-	if strings.EqualFold(filepath.Base(dir), save.Subdir) {
-		own = append(own, dir)
+	for _, dir := range dirs {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = real
+		}
+		if strings.EqualFold(filepath.Base(dir), save.Subdir) {
+			own = append(own, dir)
+		}
 	}
 	return own
 }

@@ -185,7 +185,10 @@ func (s *Store) inBucket(ctx context.Context, bucket string, o op, do func(c *s3
 			s.mu.Lock()
 			delete(s.regions, bucket)
 			s.mu.Unlock()
-			continue
+			var broken *mcptool.Error
+			if !errors.As(err, &broken) { // a body that stalled took the call's context with it
+				continue
+			}
 		}
 		return s.fail(ctx, se, err, o)
 	}

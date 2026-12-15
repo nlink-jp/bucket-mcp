@@ -256,6 +256,7 @@ func TestNoDownloadReachesTheConfigs(t *testing.T) {
 	write(t, filepath.Join(dir, "prod.toml"), "mine")
 	linked := filepath.Join(home, "linked", "bucket-mcp")
 	write(t, filepath.Join(linked, "real.toml"), "[aws]\nprofile = \"p\"\n")
+	write(t, filepath.Join(linked, "prod.toml"), "mine")
 	link := filepath.Join(home, "link.toml")
 	if err := os.Symlink(filepath.Join(linked, "real.toml"), link); err != nil {
 		t.Skip("links cannot be made here")
@@ -272,6 +273,7 @@ func TestNoDownloadReachesTheConfigs(t *testing.T) {
 		{filepath.Join(dir, "dev.toml"), filepath.Dir(dir), "prod.toml"},
 		{filepath.Join(dir, "dev.toml"), filepath.Join(home, ".config"), "config.toml"},
 		{link, filepath.Dir(linked), "real.toml"},
+		{link, filepath.Dir(linked), "prod.toml"},
 	} {
 		if got := get(c.config, c.workDir, c.name); !strings.Contains(got, "work_dir_denied") {
 			t.Errorf("%+v: %s", c, got)

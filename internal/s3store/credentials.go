@@ -168,12 +168,13 @@ func judge(err error) *mcptool.Error {
 
 func isTransport(err error) bool {
 	var (
-		file *fs.PathError // holds a number of the system that passes for a net.Error
+		file *fs.PathError // these two hold a number of the system that passes for a net.Error
+		link *os.LinkError
 		send *smithyhttp.RequestSendError
 		ue   *url.Error
 		ne   net.Error
 	)
-	if errors.As(err, &file) {
+	if errors.As(err, &file) || errors.As(err, &link) {
 		return false
 	}
 	return errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &send) || errors.As(err, &ue) || errors.As(err, &ne)

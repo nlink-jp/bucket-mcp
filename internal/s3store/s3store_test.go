@@ -649,3 +649,47 @@ func TestAKeyThatIsNotUTF8FailsThePage(t *testing.T) {
 		t.Errorf("%q, %v", p.Entries, err)
 	}
 }
+
+// A redirect whose body never ends cannot be followed, but the call can be
+// made again, and then asks for the region again.
+func TestARedirectThatStalls(t *testing.T) {
+	stall := make(chan struct{})
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			asked++
+			w.Header().Set("X-Amz-Bucket-Region", "us-east-1")
+			return
+		}
+		w.WriteHeader(301)
+		_, _ = io.WriteString(w, "<Error>")
+		w.(http.Flusher).Flush()
+		<-stall
+	}))
+	defer srv.Close()
+	defer close(stall)
+	s, _ := newFake(t, answer{status: 200})
+	load := s.load
+	s.load = func(ctx context.Context) (aws.Config, error) {
+		cfg, err := load(ctx)
+		cfg.BaseEndpoint = &srv.URL
+		return cfg, err
+	}
+	s.idle = 50 * time.Millisecond
+	for name, do := range map[string]func() error{
+		"List": func() error { _, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); return err },
+		"Open": func() error {
+			_, err := s.Open(ctx, store.Ref{Bucket: "bkt", Key: "k"}, store.Pin{ETag: "e"}, nil)
+			return err
+		},
+	} {
+		asked = 0
+		for i := 1; i <= 2; i++ {
+			err := do()
+			var te *mcptool.Error
+			if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamError || !te.Retryable || asked != i {
+				t.Errorf("%s: %+v after %d region questions, want %d", name, te, asked, i)
+			}
+		}
+	}
+}
