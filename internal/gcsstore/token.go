@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +27,8 @@ const (
 	// ADC is shared by every tool on the machine, so its scope is left as
 	// gcloud grants it; IAM is what makes a principal read-only.
 	adcScope     = "https://www.googleapis.com/auth/cloud-platform"
+	iamBase      = "https://iamcredentials.googleapis.com"
+	saScope      = "https://www.googleapis.com/auth/devstorage.read_only"
 	signIn       = "the operator runs: gcloud auth application-default login"
 	earlyRenewal = 5 * time.Minute
 	mintTimeout  = 60 * time.Second
@@ -35,6 +39,8 @@ const (
 type tokens struct {
 	hc      *http.Client
 	backoff time.Duration
+	iam     string                                                        // where a service account's tokens come from
+	account string                                                        // the service account to act as, or ""
 	mint    func(ctx context.Context) (*oauth2.Token, http.Header, error) // the header of a failed answer
 
 	minting chan struct{} // holds one while a token is being fetched
@@ -42,9 +48,12 @@ type tokens struct {
 	cur     *oauth2.Token
 }
 
-func newTokens(hc *http.Client) *tokens {
-	t := &tokens{hc: hc, backoff: 500 * time.Millisecond, minting: make(chan struct{}, 1)}
+func newTokens(hc *http.Client, account string) *tokens {
+	t := &tokens{hc: hc, iam: iamBase, account: account, backoff: 500 * time.Millisecond, minting: make(chan struct{}, 1)}
 	t.mint = t.fromADC
+	if account != "" {
+		t.mint = t.impersonated
+	}
 	return t
 }
 
@@ -161,6 +170,71 @@ func (t *tokens) fromADC(ctx context.Context) (*oauth2.Token, http.Header, error
 		return nil, nil, mintFailure(ctx, err)
 	}
 	return tok, nil, nil
+}
+
+// impersonated gets a token of the service account with the user's. The API
+// wants a scope, so it is the least that reading needs.
+func (t *tokens) impersonated(ctx context.Context) (*oauth2.Token, http.Header, error) {
+	user, header, err := t.fromADC(ctx)
+	if err != nil {
+		return nil, header, err
+	}
+	ictx, cancel := context.WithTimeout(ctx, mintTimeout)
+	defer cancel()
+	// The account's form was checked with the config; nothing in it can change
+	// the path.
+	req, err := http.NewRequestWithContext(ictx, http.MethodPost, t.iam+"/v1/projects/-/serviceAccounts/"+t.account+":generateAccessToken",
+		strings.NewReader(`{"scope":["`+saScope+`"],"lifetime":"3600s"}`))
+	if err != nil {
+		return nil, nil, unexpected("the request could not be built").With("stage", "credentials")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+user.AccessToken)
+	resp, err := t.hc.Do(req)
+	if err != nil {
+		return nil, nil, transport(ctx, err, "credentials")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	if err != nil {
+		return nil, nil, transport(ctx, err, "credentials")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.Header, impersonationFailure(ctx, resp.StatusCode, body)
+	}
+	var out struct {
+		AccessToken string    `json:"accessToken"`
+		ExpireTime  time.Time `json:"expireTime"`
+	}
+	if json.Unmarshal(body, &out) != nil || out.AccessToken == "" || out.ExpireTime.IsZero() {
+		return nil, nil, unexpected("the IAM Credentials API answered with something that is not a token").With("stage", "credentials")
+	}
+	return &oauth2.Token{AccessToken: out.AccessToken, Expiry: out.ExpireTime}, nil, nil
+}
+
+func impersonationFailure(ctx context.Context, status int, body []byte) *mcptool.Error {
+	if c := store.Cancelled(ctx); c != nil {
+		return c
+	}
+	var parsed struct {
+		Error struct {
+			Status string `json:"status"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &parsed) // without it, the status alone is told
+	details := store.Upstream{Status: status, Code: parsed.Error.Status}.Details()
+	auth := func(reason, msg string) *mcptool.Error {
+		return mcptool.NewError(toolerr.CodeAuthError, msg).WithDetails(details).With("reason", reason)
+	}
+	switch {
+	case retryable(status):
+		return mcptool.NewError(toolerr.CodeUpstreamError, "the IAM Credentials API is failing").WithDetails(details).With("stage", "credentials").AsRetryable()
+	case status == http.StatusForbidden:
+		return auth(toolerr.ReasonImpersonationDenied, "the signed-in user may not act as the configured service account; the operator grants that user roles/iam.serviceAccountTokenCreator on it, and checks that the IAM Credentials API is enabled in its project")
+	case status == http.StatusNotFound:
+		return auth(toolerr.ReasonImpersonationNotFound, "the service account in the config does not exist; the operator corrects [gcp] impersonate_service_account")
+	}
+	return auth(toolerr.ReasonRejected, "Google rejected the sign-in when acting as the service account; "+signIn)
 }
 
 // mintFailure maps a token endpoint's failure. What the library says is not

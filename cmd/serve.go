@@ -61,7 +61,7 @@ func newServer(cfg *config.Config, logger *slog.Logger) (*mcptool.Server, error)
 		stores[objuri.S3] = s3store.New(cfg.AWS.Profile, cfg.AWS.Region)
 	}
 	if cfg.GCP != nil {
-		stores[objuri.GCS] = gcsstore.New(cfg.GCP.Project)
+		stores[objuri.GCS] = gcsstore.New(cfg.GCP.Project, cfg.GCP.ServiceAccount)
 	}
 	srv, err := mcptool.New(mcptool.Info{Name: "bucket-mcp", Version: Version, Instructions: tools.Instructions}, mcptool.Options{Workers: workers, Logger: logger})
 	if err != nil {

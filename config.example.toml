@@ -8,6 +8,7 @@ profile = "example-readonly"     # a profile in ~/.aws/config
 
 [gcp]                            # uses Application Default Credentials
 # project = "example-project"    # needed by list_buckets
+# impersonate_service_account = "<the service account's email address>"
 
 [limits]
 # read_default_bytes = "64KiB"   # at least 16

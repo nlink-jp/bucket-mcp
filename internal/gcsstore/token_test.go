@@ -64,7 +64,7 @@ func TestThePrincipalIsTheADCFiles(t *testing.T) {
 		_, _ = io.WriteString(w, `{"kind":"storage#objects"}`)
 	}))
 	defer gcs.Close()
-	s := New("")
+	s := New("", "")
 	s.base, s.tokens.backoff = gcs.URL, time.Millisecond
 	list := func() error {
 		_, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
@@ -128,7 +128,7 @@ func TestTheTokenServiceFailing(t *testing.T) {
 			_, _ = io.WriteString(w, "MARK")
 		}))
 		writeADC(t, home, user(issuer.URL, "r"))
-		s := New("")
+		s := New("", "")
 		s.tokens.backoff = time.Millisecond
 		_, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
 		issuer.Close()
@@ -141,7 +141,7 @@ func TestTheTokenServiceFailing(t *testing.T) {
 		}
 	}
 	writeADC(t, home, user("http://127.0.0.1:1/", "r"))
-	s := New("")
+	s := New("", "")
 	s.tokens.backoff = time.Millisecond
 	_, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
 	var te *mcptool.Error
@@ -150,8 +150,101 @@ func TestTheTokenServiceFailing(t *testing.T) {
 	}
 }
 
+// The user's token goes to the IAM Credentials API only, and the service
+// account's to GCS.
+func TestActingAsAServiceAccount(t *testing.T) {
+	home := childtest.Home(t)
+	if home == "" {
+		return
+	}
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"of-the-user","expires_in":3600,"token_type":"Bearer"}`)
+	}))
+	defer issuer.Close()
+	writeADC(t, home, user(issuer.URL, "r"))
+
+	status, answer, asked := 200, "", 0
+	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		body, _ := io.ReadAll(r.Body)
+		if r.Method != "POST" || r.URL.Path != "/v1/projects/-/serviceAccounts/reader@example.com:generateAccessToken" ||
+			r.Header.Get("Authorization") != "Bearer of-the-user" || r.Header.Get("X-Goog-User-Project") != "" ||
+			string(body) != `{"scope":["https://www.googleapis.com/auth/devstorage.read_only"],"lifetime":"3600s"}` {
+			t.Errorf("asked %s %s %s %v", r.Method, r.URL, body, r.Header)
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer iam.Close()
+	var sent []string
+	gcs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"kind":"storage#objects"}`)
+	}))
+	defer gcs.Close()
+	list := func() error {
+		s := New("", "reader@example.com")
+		s.base, s.tokens.iam, s.tokens.backoff = gcs.URL, iam.URL, time.Millisecond
+		_, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
+		if err == nil {
+			_, err = s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1}) // the token is kept
+		}
+		return err
+	}
+
+	// The shapes are from the API's reference and the Phase 1 measurement.
+	refused := func(code string) string { return `{"error":{"code":1,"message":"MARK","status":"` + code + `"}}` }
+	for _, c := range []struct {
+		status       int
+		answer       string
+		code, reason string
+		retry        bool
+		asked        int
+		upstream     string
+	}{
+		{403, refused("PERMISSION_DENIED"), toolerr.CodeAuthError, toolerr.ReasonImpersonationDenied, false, 1, "PERMISSION_DENIED"},
+		{404, refused("NOT_FOUND"), toolerr.CodeAuthError, toolerr.ReasonImpersonationNotFound, false, 1, "NOT_FOUND"},
+		{401, refused("UNAUTHENTICATED"), toolerr.CodeAuthError, toolerr.ReasonRejected, false, 1, "UNAUTHENTICATED"},
+		{503, "<html>MARK", toolerr.CodeUpstreamError, "", true, 3, ""},
+		{200, "MARK", toolerr.CodeUpstreamError, "", false, 1, ""},
+		{200, `{"accessToken":"MARK"}`, toolerr.CodeUpstreamError, "", false, 1, ""},
+	} {
+		status, answer, asked = c.status, c.answer, 0
+		err := list()
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != c.code || te.Retryable != c.retry || asked != c.asked {
+			t.Fatalf("%d %s: %v after %d requests", c.status, c.answer, err, asked)
+		}
+		if r, _ := te.Details["reason"].(string); r != c.reason {
+			t.Errorf("%d: reason %q, want %q", c.status, r, c.reason)
+		}
+		if u, _ := te.Details["upstream_code"].(string); u != c.upstream {
+			t.Errorf("%d: upstream_code %q", c.status, u)
+		}
+		if c.code == toolerr.CodeUpstreamError && te.Details["stage"] != "credentials" {
+			t.Errorf("%d: %+v", c.status, te.Details)
+		}
+		if all := fmt.Sprintf("%+v", *te); strings.Contains(all, "MARK") || strings.Contains(all, "reader@") {
+			t.Errorf("passes on the API's text or the account: %s", all)
+		}
+	}
+	if len(sent) != 0 {
+		t.Fatalf("GCS was asked without the account's token: %v", sent)
+	}
+
+	status, asked = 200, 0
+	answer = fmt.Sprintf(`{"accessToken":"of-the-account","expireTime":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	if err := list(); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(sent) != "[Bearer of-the-account Bearer of-the-account]" || asked != 1 {
+		t.Errorf("GCS got %v after %d requests for a token", sent, asked)
+	}
+}
+
 func TestTokensAreSharedAndRenewed(t *testing.T) {
-	tk := newTokens(nil)
+	tk := newTokens(nil, "")
 	minted, life := 0, time.Hour // only touched by the one fetch at a time
 	tk.mint = func(context.Context) (*oauth2.Token, http.Header, error) {
 		minted++

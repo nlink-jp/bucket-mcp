@@ -36,6 +36,9 @@ const (
 	ReasonRejected           = "rejected"
 	ReasonUnsupportedADCType = "unsupported_adc_type"
 	ReasonSourceFailed       = "credential_source_failed"
+
+	ReasonImpersonationDenied   = "impersonation_denied"
+	ReasonImpersonationNotFound = "impersonation_target_not_found"
 )
 
 // CodeDoc documents one code for operators and agents.

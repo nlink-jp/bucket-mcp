@@ -36,6 +36,10 @@ download が既存のファイルを置き換えるのは `overwrite` を渡し�
 `gcloud auth application-default login` で行う。環境変数の `AWS_*` と
 `GOOGLE_APPLICATION_CREDENTIALS` は使わない。
 
+`impersonate_service_account` を書くと、Google Cloud では利用者本人でなく、そのサービス
+アカウントとして動く。利用者には、そのサービスアカウントに対する
+`roles/iam.serviceAccountTokenCreator` が要る。サービスアカウントの鍵ファイルは使えない。
+
 `bucket-mcp serve` を stdio の MCP サーバとして登録する。実行ファイルは、エージェントの
 サンドボックスが書き込めない場所に置く。サンドボックスの外で資格情報を持って動くためである。
 別のアカウントを使うには、

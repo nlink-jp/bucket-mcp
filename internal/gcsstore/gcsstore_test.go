@@ -51,7 +51,7 @@ func newFake(t *testing.T, script ...answer) (*Store, *fake) {
 	f := &fake{script: script}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	s := New("proj")
+	s := New("proj", "")
 	s.base, s.backoff, s.tokens.backoff = srv.URL+"/storage/v1", time.Millisecond, time.Millisecond
 	minted := 0
 	s.tokens.mint = func(context.Context) (*oauth2.Token, http.Header, error) {

@@ -42,9 +42,9 @@ type Store struct {
 
 // New returns the store. project is used only to list buckets and may be
 // empty. Nothing is read or sent until the first call.
-func New(project string) *Store {
+func New(project, serviceAccount string) *Store {
 	hc := httpClient()
-	return &Store{project: project, base: defaultBase, hc: hc, tokens: newTokens(hc), backoff: 500 * time.Millisecond, idle: store.BodyIdle}
+	return &Store{project: project, base: defaultBase, hc: hc, tokens: newTokens(hc, serviceAccount), backoff: 500 * time.Millisecond, idle: store.BodyIdle}
 }
 
 func httpClient() *http.Client {
