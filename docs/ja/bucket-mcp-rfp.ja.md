@@ -142,8 +142,8 @@ Phase 0 の実測結果、Phase 1 の設計文書、Phase 2（プロバイダご
 **AWS（読み取り専用ポリシーの例に載せる最小の集合）**
 
 - `s3:ListAllMyBuckets`（`list_buckets`）
-- `s3:ListBucket`、`s3:ListBucketVersions`
-- `s3:GetObject`、`s3:GetObjectVersion`
+- `s3:ListBucket`、`s3:GetObject`
+- `s3:ListBucketVersions`、`s3:GetObjectVersion`（版の一覧と、版を指定した読み取りを使うときだけ）
 - SSE-KMS で暗号化されたオブジェクトを読むなら、その鍵の `kms:Decrypt`
 
 **GCP**

@@ -145,8 +145,8 @@ Phase 0 measurements, Phase 1 design documents, Phase 2 (per provider), Phase 3 
 **AWS (the minimal set for the read-only policy example)**
 
 - `s3:ListAllMyBuckets` (`list_buckets`)
-- `s3:ListBucket`, `s3:ListBucketVersions`
-- `s3:GetObject`, `s3:GetObjectVersion`
+- `s3:ListBucket`, `s3:GetObject`
+- `s3:ListBucketVersions`, `s3:GetObjectVersion` (only to list versions and to read a named one)
 - `kms:Decrypt` on the key, to read SSE-KMS encrypted objects
 
 **GCP**

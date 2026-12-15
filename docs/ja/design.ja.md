@@ -79,7 +79,7 @@ type Store interface {
 ```
 
 - `Ref` は `{Bucket, Key, Version}`。`Version` は S3 の versionId、GCS の generation
-- `Pin` は S3 では `{Version, ETag}`、GCS では `{Generation}`
+- `Pin` は S3 では `{Version, ETag}`、GCS では `{Generation}`。S3 の `Version` は、呼び出し元が版を指定したときだけ入れる（§5.3）
 
 ### 4.1 続きのトークン
 
@@ -124,8 +124,9 @@ type Store interface {
 | `List` | ListObjectsV2 | `EncodingType=url` を付け、キー・接頭辞・共通接頭辞を `url.QueryUnescape` で戻す（`+` は空白。aws CLI の実装と同じ） |
 | `ListVersions` | ListObjectVersions | 続きは `KeyMarker` と `VersionIdMarker` の 2 つを JSON にして 1 つのトークンにする。`NextKeyMarker` も符号化の対象なので、復号してから入れる |
 | `Stat` | HeadObject | ストレージクラスのヘッダが無ければ `STANDARD` |
-| `Open` | GetObject | `VersionId`、`IfMatch`（ETag）、`Range`。全体を取るときは SDK のチェックサム検証を使う。分割で上げたオブジェクトの複合チェックサムと、チェックサムの無いオブジェクトは SDK が検証しないので、大きさの比較だけになる |
+| `Open` | GetObject | `IfMatch`（ETag）、`Range`。`VersionId` は、呼び出し元が版を指定したときだけ付ける（下記）。全体を取るときは SDK のチェックサム検証を使う。分割で上げたオブジェクトの複合チェックサムと、チェックサムの無いオブジェクトは SDK が検証しないので、大きさの比較だけになる |
 
+- 版の指定が無いときに、`Stat` が返した versionId を `Open` に付けない。付けると、現行の版でも `s3:GetObjectVersion` が要り、`s3:GetObject` だけを持つ主体が読めなくなる（公開バケット 2 つで実測: 付けなければ 200、付けると 403）。読む途中の変更は `IfMatch` で分かる。`Stat` と `Open` の間に同じ中身で上書きされると、応答の `version` は上書きの前のものになるが、中身は同じである
 - 復号できないキーが 1 つでもあれば、そのページを `upstream_error` にする。誤ったキーは返さない
 - 課金を引き受ける指定（`RequestPayer`）は、どの呼び出しにも付けない
 - HeadObject の誤りには本文が無い。400・403・404 のときだけ、同じ対象に `Range: bytes=0-0` の GetObject を 1 回送り、誤りの本文からコードを読む。使うのは、GET が 400・403・404・405 を返したときのコードだけである。それ以外（成功・416・5xx・429・通信の失敗）なら、HEAD のステータスだけで写像する
@@ -375,6 +376,7 @@ UTF-8 の BOM は残す。Shift_JIS や UTF-16 は `not_text` になり、downlo
 | `textpage` | gzip・PNG・UTF-16・Shift_JIS・NUL・途中で壊れた UTF-8 を断る。有効な文字の途中で切れた末尾は断らない。孤立した継続バイトがページの先頭に来たら、応答の `offset` が進む | `utf8.Valid` を、返したページの範囲に当てた結果 |
 | 範囲の応答 | `Range` を無視した 200 と、位置の違う `Content-Range` を `upstream_error` にする。求めた長さより多く読まない | 偽サーバの台本 |
 | エラーの写像 | §10.1・§10.2 の各行 | 各行 |
+| S3 の版 | 版を指定しない読み取りで、`Stat` が versionId を返しても `Open` に `versionId` が付かず、`If-Match` が付く。版を指定すれば両方付く | 偽サーバの記録 |
 | 課金の指定 | どのツールでも、`x-amz-request-payer`・`X-Goog-User-Project`・`userProject` が送られない | 偽サーバの記録 |
 | 資格情報 | `AWS_*` と `GOOGLE_APPLICATION_CREDENTIALS` を別の主体に向けても、config の主体で署名される。SA の鍵ファイルの ADC を断る | 偽サーバに届いた鍵 ID とトークン |
 | 資格情報の文言 | 失敗の文言に目印の文字列を仕込んだ偽の SSO・OAuth・`credential_process`（標準出力と標準エラー）で、応答とログに目印が出ない | 目印の有無 |

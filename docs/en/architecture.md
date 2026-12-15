@@ -47,8 +47,8 @@ Every RFP item has a component, and no component lacks an RFP item.
 
 Facts it returns:
 - For lists, one upstream page and the next token. `tools` applies the count bound and the accounting
-- `Stat` returns one object's metadata and a `Pin` that fixes later reads to the same version
-- `Open` returns the requested range of the pinned version, **as stored**. It never decompresses
+- `Stat` returns one object's metadata and a `Pin` that fixes later reads to the same content
+- `Open` returns the requested range of the pinned content, **as stored**. It never decompresses
 
 What it does not do:
 - Hide anything the credentials can read. There is no bucket allowlist
