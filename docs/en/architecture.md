@@ -130,7 +130,7 @@ the runtime's settings (the README will say so).
 
 A single GET would also work, but is not used. For content requests (`alt=media`), GCS returns errors as HTML rather than
 JSON, with no reason code (measured). Calling `Stat` first gives errors with reasons and lets the read be pinned to the
-same version. The cost is one more request.
+same content. The cost is one more request.
 
 ### 4.6 Continuation tokens are bound to their query
 

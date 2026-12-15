@@ -32,4 +32,14 @@ credentials were given to those runs only.
 **Where the registered binary lives**: not where an agent's sandbox can write, such as the `dist/` of a repository being
 worked on. A replaced binary would run outside the sandbox, with the credentials.
 
-**Not checked yet**: reading a bucket with versioning enabled.
+## Reading a bucket with versioning enabled
+
+The first 200 bytes of an object in each of four public buckets were read without naming a version. "Before" sent the
+versionId that `Stat` returned with `Open`; "after" does not (design §5.3).
+
+| Bucket | Anonymous GET naming the version | Before | After |
+|---|---|---|---|
+| `openneuro.org`, `1000genomes` | Not measured | Read | Read |
+| `fcp-indi`, `covid19-lake` | 403 | `access_denied` (`s3:GetObjectVersion`) | Read |
+
+After the change, the content of all four is the same as anonymous `curl`.
