@@ -58,6 +58,11 @@ project = "example-project"
 `gcloud auth application-default login` で行う。
 サインインし直した後に、サーバを起動し直す必要は無い。
 
+**無人で動かすとき**（nagent の worker など）: SSO はセッションの期限が来ると、人がサインインし直すまで
+使えない。`profile` には、サインインの要らないプロファイルを書く。たとえば、次の節のポリシーだけを
+付けた IAM ユーザーのアクセスキーや、IAM Roles Anywhere の `credential_process` である。
+Google Cloud は、組織が再認証の期限を設けていなければ、サインインしたまま使える。
+
 **無視するもの**: 環境変数の `AWS_*` と `GOOGLE_APPLICATION_CREDENTIALS`。エージェントを
 どの環境から起動しても、config に書いたアカウントで動く。
 

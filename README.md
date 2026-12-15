@@ -61,6 +61,11 @@ Sign in as usual with `aws sso login --profile <the profile you sign in to>` and
 `gcloud auth application-default login`. After signing in again there is no need
 to restart the server.
 
+**Running unattended** (nagent's worker, for example): when an SSO session ends, nothing works until a
+person signs in again. Name a profile in `profile` that needs no sign-in, such as the access key of an
+IAM user with only the policy in the next section, or the `credential_process` of IAM Roles Anywhere.
+Google Cloud keeps working on the one sign-in, unless your organisation makes sign-ins expire.
+
 **Ignored**: `AWS_*` variables and `GOOGLE_APPLICATION_CREDENTIALS`. The account
 is the one the config names, whatever environment the agent was started in.
 
