@@ -2,9 +2,23 @@
 
 ## [Unreleased]
 
-First version in development.
+## [0.1.0] - 2026-12-16
+
+First release.
 
 - `list_buckets`, `list_objects`, `list_object_versions`, `stat_object`,
   `read_object`, `download_object` and `get_usage` for Amazon S3 and Google
-  Cloud Storage
-- Acting as a Google Cloud service account (`impersonate_service_account`)
+  Cloud Storage. Nothing writes, deletes or signs a URL.
+- The server runs outside the agent's sandbox and is the only process that
+  opens the credential files, so the sandbox can hide them.
+- AWS: one named profile — SSO, `aws login`, an assumed role, an access key or
+  a `credential_process`. `AWS_*` variables and instance metadata are ignored.
+- Google Cloud: the user's Application Default Credentials, or a service
+  account acted as with them (`impersonate_service_account`).
+- `read_object` gives UTF-8 text a page at a time and stays on one version;
+  compressed and binary objects are refused and left to `download_object`.
+- `download_object` writes only directly under `<work_dir>/bucket-mcp/`,
+  checks the size and the checksum, and replaces a file only when told to.
+- Requests never accept Requester Pays charges.
+- Structured errors whose messages are the server's own; text from the
+  providers and from credential helpers is never passed on.
