@@ -51,7 +51,7 @@ Checked with a dummy `credential_process` in a dummy config file (2026-12-16):
 | Request | Answer |
 |---|---|
 | S3, anonymous list | 403 `AccessDenied`; the message points out that the caller is anonymous |
-| S3, authenticated | **Not measured** (the AWS SSO session has expired) |
+| S3, authenticated list and metadata (2026-12-16) | 403 `AccessDenied`, message "Access Denied" only; it cannot be told from a missing permission |
 | GCS, authenticated `objects.list` | 400, JSON, `reason: "required"`, message "Bucket is a requester pays bucket but no user project provided." |
 | GCS, authenticated `alt=media` | 400, `text/html`, the same message only (no reason code) |
 

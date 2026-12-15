@@ -48,7 +48,7 @@ SDK のソースで確かめたこと:
 | 送信 | 応答 |
 |---|---|
 | S3、匿名の一覧 | 403 `AccessDenied`。文言は匿名であることを指摘する |
-| S3、認証済み | **未測定**（AWS の SSO が期限切れ） |
+| S3、認証済みの一覧とメタデータ（2026-12-16） | 403 `AccessDenied`、文言は「Access Denied」だけ。権限不足と見分けられない |
 | GCS、認証済みの `objects.list` | 400、JSON、`reason: "required"`、文言は「Bucket is a requester pays bucket but no user project provided.」 |
 | GCS、認証済みの `alt=media` | 400、`text/html`、同じ文言だけ（理由のコードなし） |
 
