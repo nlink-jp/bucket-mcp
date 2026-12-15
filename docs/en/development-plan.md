@@ -19,7 +19,7 @@ Each phase's completion criteria are met before the next begins. Tests go into t
   stops there
 - **Done when**: the design is approved, including the changes in architecture §6, and the approved changes are in the RFP
 
-## Phase 2: Core
+## Phase 2: Core (done, 2026-12-16)
 
 1. Scaffold (CONVENTIONS Phase 2, Go). `_wip/bucket-mcp` becomes a git repository
 2. `config`, `objuri`, `toolerr`, `textpage` (components that do not touch upstream)
@@ -36,7 +36,7 @@ Each phase's completion criteria are met before the next begins. Tests go into t
 
 Steps 4 and 5 can be reviewed independently.
 
-## Phase 3: Features
+## Phase 3: Features (done, 2026-12-16)
 
 1. `list_object_versions` and the `version` argument
 2. `save` and `download_object`
@@ -55,8 +55,8 @@ Steps 4 and 5 can be reviewed independently.
 1. README and README.ja.md, including:
    - How to create a read-only principal (an AWS policy; a GCP service account and impersonation)
    - Registration examples for Claude Code and nagent. For Claude Code, next to them, the settings that hide the
-     credentials (`sandbox.filesystem.denyRead` and `permissions.deny`). For nagent, that read-only needs `--writable` and
-     `--allow`, and that large downloads need a longer `call_timeout_sec` (60 seconds by default)
+     credentials (`sandbox.filesystem.denyRead` and `permissions.deny`). For nagent, that a one-shot run under read-only needs
+     `--writable` and `--allow`, and that large downloads need a longer `call_timeout_sec` (60 seconds by default)
    - What the sandbox must not be able to write (the list in architecture §5)
    - What to weigh before allowing `download_object` without confirmation
    - The environment variables that are ignored, and the profiles that do not work (`credential_source`, and a

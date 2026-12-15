@@ -21,8 +21,9 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 オブジェクトは `s3://bucket/key` と `gs://bucket/key` で指す。キーはエスケープせず、
 書いたとおりに扱う。`stat_object`・`read_object`・`download_object` には `version` を渡せる。
 `read_object` は圧縮されたオブジェクトとバイナリを断るので、それらは download する。
-S3 のアーカイブ層のオブジェクトは、先に復元が要る（このサーバは復元しない）。
-読む側に課金されるもの（Requester Pays）は断る。
+S3 の Glacier Flexible Retrieval と Deep Archive のオブジェクトは、先に復元が要る
+（このサーバは復元しない）。Requester Pays のバケットは断る。自分のバケットを読むときは、
+提供元が定める要求・転送・取り出しの料金がかかる。
 
 書き込み・削除・署名付き URL を作るツールは無い。読んでよいバケットの一覧も持たない。
 何を読めるかは、設定した主体の権限で決まる。
@@ -53,7 +54,8 @@ profile = "example-readonly"
 project = "example-project"
 ```
 
-サインインは普段どおり `aws sso login` と `gcloud auth application-default login` で行う。
+サインインは普段どおり `aws sso login --profile <サインインするプロファイル>` と
+`gcloud auth application-default login` で行う。
 サインインし直した後に、サーバを起動し直す必要は無い。
 
 **無視するもの**: 環境変数の `AWS_*` と `GOOGLE_APPLICATION_CREDENTIALS`。エージェントを
@@ -98,6 +100,9 @@ source_profile = <サインインしているプロファイル>
 region = ap-northeast-1
 ```
 
+ロールの信頼ポリシーでは、サインインしている主体に `sts:AssumeRole` を許す。別のアカウントから
+引き受けるなら、その主体の側にも同じ権限が要る。
+
 **Google Cloud**: バケットを読めるサービスアカウントと、それに成り代わる権限。
 
 ```bash
@@ -118,7 +123,7 @@ gcloud services enable iamcredentials.googleapis.com --project=example-project
 
 そのうえで、config に `impersonate_service_account` を書く。書かなければ、利用者本人として動く。
 `list_buckets` には、プロジェクトの `storage.buckets.list` も要る。
-`roles/storage.objectViewer` には含まれない。
+`roles/storage.objectViewer` には含まれず、`roles/storage.bucketViewer` には含まれる。
 
 ## 登録する
 
@@ -138,6 +143,8 @@ Claude Code は MCP サーバをサンドボックスの外で動かすので、
 {
   "sandbox": {
     "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
     "filesystem": {
       "denyRead": ["~/.aws", "~/.config/gcloud"],
       "denyWrite": ["~/.aws", "~/.config/gcloud", "~/.config/bucket-mcp"]
@@ -152,9 +159,15 @@ Claude Code は MCP サーバをサンドボックスの外で動かすので、
 }
 ```
 
-`sandbox.filesystem` はシェルのコマンドに、`permissions.deny` はサンドボックスの外で動く Read と
-Edit のツールに効く。両方が要る。プロジェクト側の設定はこれより優先されるので、
-`sandbox.enabled` を `false` にしているプロジェクトでは、ファイルがまた読めるようになる。
+`permissions.deny` はサンドボックスの外で動く Read と Edit のツールに、`sandbox.filesystem` は
+シェルのコマンドに効く。`allowUnsandboxedCommands` が既定のままだと、サンドボックスが止めた
+コマンドを外でやり直すことがあり、そこではファイルが読める。`failIfUnavailable` が既定のままだと、
+サンドボックスを起動できないとき、コマンドはサンドボックスなしで動く。プロジェクト側の設定は
+これより優先されるので、`sandbox.enabled` を `false` にしているプロジェクトでは、シェルの
+コマンドからファイルがまた読めるようになる。
+
+Claude Code も nagent も、長いツールの結果はファイルに移し、モデルには一部だけを見せる。
+それが妨げになるなら、config の `read_default_bytes` と `list_default` を小さくする。
 
 ### nagent
 
@@ -169,9 +182,10 @@ Edit のツールに効く。両方が要る。プロジェクト側の設定は
 ```
 
 nagent は、コマンドが資格情報のファイルを読む前に、もともと利用者に尋ねる。read-only の間は、
-読むだけのものも含めて MCP のツールをすべて断る。単発実行では
-`--writable --allow 'mcp__bucket-mcp__*'` が要る。ツールの呼び出しは 60 秒で打ち切られるので、
-大きなものを download するときは `[mcp].call_timeout_sec` を延ばす。
+読むだけのものも、許可済みのものも含めて、MCP のツールを呼ぶたびに尋ねる。単発実行では答える人が
+いないので断る。単発実行には `--allow 'mcp__bucket-mcp__*'` を渡し、config で read-only を
+オンにしているなら `--writable` も渡す。ツールの呼び出しは 60 秒で打ち切られるので、大きなものを
+download するときは `[mcp].call_timeout_sec` を延ばす。
 
 ### サンドボックスから書き込ませないもの
 
@@ -191,8 +205,8 @@ nagent は、コマンドが資格情報のファイルを読む前に、もと�
 - 書くのは `<work_dir>/bucket-mcp/` の直下だけ。そこにあるリンクはたどらず、このサーバの
   config のディレクトリや、資格情報や設定の置き場には書かない
 - 既存のファイルは、`overwrite` を渡したときだけ置き換える
-- ファイルが目的の名前で現れるのは、最後まで届き、大きさと、提供元がチェックサムを返すときは
-  それも合ったときに限る
+- ファイルが目的の名前で現れるのは、最後まで届き、大きさが合ったときに限る。提供元がオブジェクト
+  全体のチェックサムを返すときは、それも合ったときに限る（S3 は、分割で上げたものには返さない）
 - 1 回に `download_max_bytes` まで（変えなければ 1 GiB）
 
 中身は判断しない。他人が書いたオブジェクトも、そのまま手元のディスクに届き、エージェントが
@@ -204,9 +218,10 @@ download の途中でサーバが強制終了されると、`.bucket-mcp-*.part`
 
 ## 確かめた環境
 
-macOS（arm64）で、実物の S3 と GCS のバケットに対して、Claude Code と nagent から確かめた。
-Linux 版は、download の書き込みの部分を Linux で試験した。Windows 版は配布するが、Windows では
-動かしていない。
+macOS（arm64）では、すべてのツールを実物の S3 と GCS のバケットで確かめ、バケットの一覧と
+オブジェクトの読み取りは、サンドボックスを有効にした Claude Code と nagent のセッションからも
+確かめた。Linux では試験だけを流し、実物のバケットは読んでいない。Windows 版は配布するが、
+動かしていない。記録は [docs/ja/work](docs/ja/work/phase3-check.ja.md) にある。
 
 ## 文書
 

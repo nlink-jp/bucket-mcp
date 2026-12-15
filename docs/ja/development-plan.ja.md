@@ -17,7 +17,7 @@
 - 独立検証は、RFP と組織の記録に照らして 1 回、直した差分にもう 1 回。それで打ち切る
 - **終わりの条件**: アーキテクチャ §6 の変更を含めて承認を得ること。承認された変更を RFP に反映すること
 
-## Phase 2: 中核
+## Phase 2: 中核（完了、2026-12-16）
 
 1. 骨組み（CONVENTIONS Phase 2、Go）。`_wip/bucket-mcp` を git リポにする
 2. `config`・`objuri`・`toolerr`・`textpage`（上流に触れない部品）
@@ -33,7 +33,7 @@
 
 4 と 5 は独立にレビューできる。
 
-## Phase 3: 機能
+## Phase 3: 機能（完了、2026-12-16）
 
 1. `list_object_versions` と `version` 引数
 2. `save` と `download_object`
@@ -49,7 +49,7 @@
 
 1. README と README.ja.md。次を含む
    - 読み取り専用の主体の作り方（AWS のポリシー、GCP の SA と成り代わり）
-   - Claude Code と nagent の登録例。Claude Code では、資格情報を隠す設定（`sandbox.filesystem.denyRead` と `permissions.deny`）を並べる。nagent では、read-only のときに `--writable` と `--allow` が要ることと、大きな download には `call_timeout_sec`（既定 60 秒）を延ばすことを書く
+   - Claude Code と nagent の登録例。Claude Code では、資格情報を隠す設定（`sandbox.filesystem.denyRead` と `permissions.deny`）を並べる。nagent では、read-only の単発実行に `--writable` と `--allow` が要ることと、大きな download には `call_timeout_sec`（既定 60 秒）を延ばすことを書く
    - サンドボックスから書き込みを禁じるもの（アーキテクチャ §5 の一覧）
    - `download_object` を確認なしで許すかの判断材料
    - 無視する環境変数、使えないプロファイル（`credential_source`、端末での入力を求める `credential_process`）

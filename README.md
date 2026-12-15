@@ -22,9 +22,10 @@ process that opens them.
 Objects are named `s3://bucket/key` and `gs://bucket/key`; the key is taken
 byte for byte, with no escaping. `stat_object`, `read_object` and
 `download_object` take a `version`. `read_object` refuses compressed and binary
-objects; download those. Objects in an S3 archive class must be restored first;
-this server does not restore them. Anything that would bill the reader
-(Requester Pays) is refused.
+objects; download those. An S3 object in Glacier Flexible Retrieval or Deep
+Archive must be restored first; this server does not restore it. Requester Pays
+buckets are refused. Reading your own buckets costs what the provider charges for
+requests, transfer and retrieval.
 
 There is no tool that writes, deletes, or makes a signed URL, and no list of
 allowed buckets: what can be read is decided by the permissions of the
@@ -56,7 +57,7 @@ profile = "example-readonly"
 project = "example-project"
 ```
 
-Sign in as usual with `aws sso login` and
+Sign in as usual with `aws sso login --profile <the profile you sign in to>` and
 `gcloud auth application-default login`. After signing in again there is no need
 to restart the server.
 
@@ -104,6 +105,9 @@ source_profile = <the profile you sign in to>
 region = ap-northeast-1
 ```
 
+The role's trust policy must allow the principal you sign in as to call
+`sts:AssumeRole`; from another account, that principal needs the permission too.
+
 **Google Cloud**: a service account that can read the bucket, and which you may
 act as.
 
@@ -125,7 +129,8 @@ gcloud services enable iamcredentials.googleapis.com --project=example-project
 
 Then set `impersonate_service_account` in the config. Without it the server
 acts as you. `list_buckets` also needs `storage.buckets.list` on the project,
-which `roles/storage.objectViewer` does not hold.
+which `roles/storage.objectViewer` does not hold and `roles/storage.bucketViewer`
+does.
 
 ## Register it
 
@@ -145,6 +150,8 @@ started, they may be readable by default. In `~/.claude/settings.json`:
 {
   "sandbox": {
     "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
     "filesystem": {
       "denyRead": ["~/.aws", "~/.config/gcloud"],
       "denyWrite": ["~/.aws", "~/.config/gcloud", "~/.config/bucket-mcp"]
@@ -159,10 +166,17 @@ started, they may be readable by default. In `~/.claude/settings.json`:
 }
 ```
 
-`sandbox.filesystem` covers shell commands and `permissions.deny` covers the
-Read and Edit tools, which run outside the sandbox: both are needed. A project's
-own settings take priority over these, so one that sets `sandbox.enabled` to
-`false` opens the files again.
+`permissions.deny` covers the Read and Edit tools, which run outside the sandbox;
+`sandbox.filesystem` covers shell commands. With `allowUnsandboxedCommands` left
+at its default, a command the sandbox blocked may be run again outside it, where
+the files are readable; with `failIfUnavailable` left at its default, commands
+run without a sandbox when it cannot start. A project's own settings take
+priority over these, so in a project that sets `sandbox.enabled` to `false`,
+shell commands can read the files again.
+
+Claude Code and nagent both put a long tool result in a file and show the model
+only part of it. If that gets in the way, lower `read_default_bytes` and
+`list_default` in the config.
 
 ### nagent
 
@@ -177,9 +191,11 @@ In `~/.config/nagent/mcp.json`:
 ```
 
 nagent already asks before a command reads credential files. While it is
-read-only it refuses every MCP tool, reading ones included; a one-shot run needs
-`--writable --allow 'mcp__bucket-mcp__*'`. A tool call is cut off after 60
-seconds: raise `[mcp].call_timeout_sec` for large downloads.
+read-only it asks before every call of an MCP tool, reading ones included, even
+one you have allowed. A one-shot run has nobody to ask and refuses instead: pass
+`--allow 'mcp__bucket-mcp__*'`, and `--writable` as well if your config turns
+read-only on. A tool call is cut off after 60 seconds: raise
+`[mcp].call_timeout_sec` for large downloads.
 
 ### What the sandbox must not write
 
@@ -201,8 +217,9 @@ The other tools only read. `download_object` writes, within these limits:
   never into this server's own config directory or a place that holds
   credentials or settings
 - an existing file is replaced only with `overwrite`
-- a file appears under its name only when it is complete and its size, and its
-  checksum where the provider gives one, match
+- a file appears under its name only when it is complete and its size matches,
+  and its checksum too where the provider gives one for the whole object (S3
+  gives none for an object uploaded in parts)
 - at most `download_max_bytes` (1 GiB unless you change it) per call
 
 It does not judge the content: an object written by someone else reaches your
@@ -214,9 +231,10 @@ file or an empty file can remain. Neither is removed later.
 
 ## Checked on
 
-macOS (arm64), against real S3 and GCS buckets, from Claude Code and nagent. The
-Linux build's handling of downloads is tested on Linux. The Windows build is
-published but has not been run on Windows.
+macOS (arm64): every tool against real S3 and GCS buckets, and listing buckets
+and reading an object from sandboxed Claude Code and nagent sessions. Linux: the
+tests, with no real bucket. Windows: the build is published but has not been run.
+The records are in [docs/en/work](docs/en/work/phase3-check.md).
 
 ## Documents
 

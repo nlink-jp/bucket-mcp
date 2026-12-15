@@ -40,7 +40,14 @@ from the user's ADC, through `impersonate_service_account`.
 | Listing buckets | `access_denied` with `required_permission: storage.buckets.list`, which the account does not have |
 | Writing as the same principal | GCS refused it for want of `storage.objects.create` |
 
+## Linux
+
+The tests of `make test` all pass in a Linux container without a network (golang:1.26, as an ordinary user). No real
+bucket was read there.
+
 ## Not checked
 
 - Running on Windows
+- Reading real buckets on Linux
+- Versions, downloads and impersonation from an agent's session. The test program checked these over stdio
 - GCS when the sign-in has expired (checked against a mock token service only)

@@ -40,7 +40,14 @@ gcloud storage・JSON API（`curl`）の結果から取った。
 | バケットの一覧 | 権限が無いので `access_denied`、`required_permission: storage.buckets.list` |
 | 同じ主体での書き込み | GCS が `storage.objects.create` の不足で拒んだ |
 
+## Linux
+
+`make test` と同じ試験を、ネットワークを切った Linux のコンテナ（golang:1.26、一般ユーザー）で流し、すべて通った。
+実物のバケットは読んでいない。
+
 ## 確かめていないこと
 
 - Windows での動作
+- Linux での、実物のバケットの読み取り
+- エージェントのセッションからの、版・download・成り代わり。これらは試験のプログラムから stdio で確かめた
 - サインインの期限切れのときの GCS の応答（模擬の認証サーバでは確かめた）
