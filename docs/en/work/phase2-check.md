@@ -18,4 +18,18 @@ Read-only, and nothing that accepts charges was sent. For our own buckets only c
 | Listing our own buckets | Same as the aws CLI; every bucket could be listed inside | Succeeded |
 | An expired sign-in | `auth_error`, `reason: expired` (refreshing SSO gave `InvalidGrantException`) | Not done |
 
-**Not checked yet**: reading from a session inside a sandbox (needs registration in Claude Code and nagent), and reading a bucket with versioning enabled.
+## From a session inside a sandbox
+
+bucket-mcp, registered in the operator's settings, was used from one-shot runs (`-p`). The settings that hide the
+credentials were given to those runs only.
+
+| Checked | Claude Code 2.1.345 (`sandbox.enabled`, `denyRead` on `~/.aws` and `~/.config/gcloud`) | nagent v0.16.0 (`--writable --allow 'mcp__bucket-mcp__*'`) |
+|---|---|---|
+| Opening the credentials from the shell | `Operation not permitted` for both files; the control, `~/.zshrc`, opened | Measured in Phase 0 (the rule layer refuses) |
+| `list_buckets` (S3 and GCS) | Both succeeded | Both succeeded |
+| `read_object` (a public S3 bucket) | Succeeded | Succeeded |
+
+**Where the registered binary lives**: not where an agent's sandbox can write, such as the `dist/` of a repository being
+worked on. A replaced binary would run outside the sandbox, with the credentials.
+
+**Not checked yet**: reading a bucket with versioning enabled.

@@ -28,7 +28,9 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 `gcloud auth application-default login` で行う。環境変数の `AWS_*` と
 `GOOGLE_APPLICATION_CREDENTIALS` は使わない。
 
-`bucket-mcp serve` を stdio の MCP サーバとして登録する。別のアカウントを使うには、
+`bucket-mcp serve` を stdio の MCP サーバとして登録する。実行ファイルは、エージェントの
+サンドボックスが書き込めない場所に置く。サンドボックスの外で資格情報を持って動くためである。
+別のアカウントを使うには、
 `serve --config <ファイル>` でもう 1 つ登録する。
 
 ## ビルド

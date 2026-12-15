@@ -31,7 +31,8 @@ project, or both; it holds no credentials. Sign in as usual with
 `aws sso login` and `gcloud auth application-default login`. `AWS_*` variables
 and `GOOGLE_APPLICATION_CREDENTIALS` are ignored.
 
-Register `bucket-mcp serve` as a stdio MCP server. For another account,
+Register `bucket-mcp serve` as a stdio MCP server. Keep the binary where the
+agent's sandbox cannot write: it runs outside the sandbox with your credentials. For another account,
 register it again with `serve --config <file>`.
 
 ## Build
