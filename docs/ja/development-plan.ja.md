@@ -56,7 +56,7 @@
    - 強制終了のときに残りうるファイル（`.part` と 0 バイトのファイル）
    - 確かめた環境。Windows は、配布するが実機では確かめない
 2. CHANGELOG・AGENTS.md・CLAUDE.md
-3. 独立検証は、詳細設計に照らして 1 回、直した差分にもう 1 回
+3. 独立検証は、詳細設計に照らして 1 回、直した差分にもう 1 回（2026-12-16 に 2 回とも済み。高の指摘は無く、2 回目は低だけ。どれも直した）
 4. リリース（CONVENTIONS §Release Checklist）、util-series への統合、org profile、mcp-tactics の追随（他人のバケットを読むと相手のログに残ることを含む）、knowledge への還元
 
 **終わりの条件**: 公開され、`check-org.sh` が通ること。

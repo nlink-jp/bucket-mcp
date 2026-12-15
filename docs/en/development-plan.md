@@ -64,7 +64,8 @@ Steps 4 and 5 can be reviewed independently.
    - The files that can remain after the process is killed (`.part` and 0-byte files)
    - The environments it was checked on. Windows is released but not checked on a real machine
 2. CHANGELOG, AGENTS.md, CLAUDE.md
-3. Independent verification: one pass against the detailed design, and one more over the fix diff
+3. Independent verification: one pass against the detailed design, and one more over the fix diff (both done on
+   2026-12-16: nothing high, and only low findings in the second; all are fixed)
 4. Release (CONVENTIONS §Release Checklist), integration into util-series, org profile, mcp-tactics follow-up (including
    that reading someone else's bucket shows in their log), feeding knowledge back
 
