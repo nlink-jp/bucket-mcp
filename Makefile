@@ -29,7 +29,7 @@ build-all:
 	@for p in $(PLATFORMS); do os=$${p%/*}; arch=$${p#*/}; \
 		ext=""; [ "$$os" = windows ] && ext=".exe"; \
 		echo "Building $(DIST_DIR)/$(BINARY)-$$os-$$arch$$ext..."; \
-		GOOS=$$os GOARCH=$$arch go build $(LDFLAGS) -o $(DIST_DIR)/$(BINARY)-$$os-$$arch$$ext . ; \
+		GOOS=$$os GOARCH=$$arch go build $(LDFLAGS) -o $(DIST_DIR)/$(BINARY)-$$os-$$arch$$ext . || exit 1; \
 	done
 	@scripts/codesign-darwin.sh $(DIST_DIR)/$(BINARY)-darwin-arm64 "$(CODESIGN_IDENTITY)" "$(BINARY)"
 
@@ -52,11 +52,11 @@ package: vuln build-all
 	@cd $(DIST_DIR) && for p in $(PLATFORMS); do os=$${p%/*}; arch=$${p#*/}; \
 		ext=""; [ "$$os" = windows ] && ext=".exe"; \
 		stage=_pkg; rm -rf $$stage; mkdir -p $$stage; \
-		cp "$(BINARY)-$$os-$$arch$$ext" "$$stage/$(BINARY)$$ext"; \
-		cp ../README.md ../LICENSE $$stage/; \
+		cp "$(BINARY)-$$os-$$arch$$ext" "$$stage/$(BINARY)$$ext" || exit 1; \
+		cp ../README.md ../LICENSE $$stage/ || exit 1; \
 		base="$(BINARY)-$(VERSION)-$$os-$$arch"; \
-		if [ "$$os" = linux ]; then ( cd $$stage && COPYFILE_DISABLE=1 tar --no-xattrs -czf "../$$base.tar.gz" * ); \
-		else ( cd $$stage && zip -q "../$$base.zip" * ); fi; \
+		if [ "$$os" = linux ]; then ( cd $$stage && COPYFILE_DISABLE=1 tar --no-xattrs -czf "../$$base.tar.gz" * ) || exit 1; \
+		else ( cd $$stage && zip -q "../$$base.zip" * ) || exit 1; fi; \
 		rm -rf $$stage; \
 	done
 	@scripts/notarize-darwin.sh $(DIST_DIR)/$(BINARY)-$(VERSION)-darwin-arm64.zip "$(NOTARY_PROFILE)"
@@ -106,6 +106,16 @@ verify-release:
 		want=$$(printf '%s\n' "$(BINARY)" README.md LICENSE | LC_ALL=C sort | tr '\n' ' '); \
 		if [ "$$got" != "$$want" ]; then \
 			echo "verify-release: FAIL — $$f holds $$got; expected $$want"; exit 1; fi; \
+	done
+	@for p in $(PLATFORMS); do os=$${p%/*}; arch=$${p#*/}; \
+		base="$(DIST_DIR)/$(BINARY)-$(VERSION)-$$os-$$arch"; \
+		case "$$os" in \
+		linux) n=$$(tar -xzOf "$$base.tar.gz" "$(BINARY)" | grep -acF -- "$(VERSION)");; \
+		windows) n=$$(unzip -p "$$base.zip" "$(BINARY).exe" | grep -acF -- "$(VERSION)");; \
+		*) n=$$(unzip -p "$$base.zip" "$(BINARY)" | grep -acF -- "$(VERSION)");; \
+		esac; \
+		[ "$${n:-0}" -gt 0 ] || { \
+			echo "verify-release: FAIL — the $$os/$$arch archive does not hold a $(VERSION) build."; exit 1; }; \
 	done
 	@echo "verify-release: OK ($(VERSION), notarized, unpacks, runs, reports its version, clean linux archives)"
 
