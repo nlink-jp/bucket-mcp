@@ -1,0 +1,103 @@
+// Package store is what the S3 and GCS clients have in common: the facts they
+// return, the contract they meet, continuation tokens, and collecting pages
+// into one bounded answer (design §4).
+package store
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+// Store is one provider. Its errors are *mcptool.Error, already mapped.
+type Store interface {
+	ListBuckets(ctx context.Context, token string, max int) (BucketPage, error)
+	List(ctx context.Context, q ListQuery) (Page, error)
+	Stat(ctx context.Context, r Ref) (Object, error)
+	// Open returns the stored bytes of the version p pins, never
+	// decompressed: the range rng, or the whole object when rng is nil. It is
+	// called after Stat.
+	Open(ctx context.Context, r Ref, p Pin, rng *Range) (io.ReadCloser, error)
+}
+
+// Bucket is one entry of a bucket list.
+type Bucket struct {
+	Name         string `json:"name"`
+	Created      string `json:"created,omitempty"`
+	Location     string `json:"location,omitempty"`
+	StorageClass string `json:"storage_class,omitempty"`
+}
+
+// BucketPage is one upstream page. Unreachable names buckets the provider
+// could not answer for; no later page has them.
+type BucketPage struct {
+	Buckets     []Bucket
+	Unreachable []string
+	Next        string
+}
+
+// ListQuery asks for one upstream page.
+type ListQuery struct {
+	Bucket, Prefix, Delimiter string
+	Token                     string // upstream's own
+	Max                       int    // at most PageSize
+}
+
+// Entry is one object of a list.
+type Entry struct {
+	Key          string `json:"key"`
+	Size         int64  `json:"size"`
+	Updated      string `json:"updated,omitempty"`
+	ETag         string `json:"etag,omitempty"`
+	Generation   string `json:"generation,omitempty"`
+	StorageClass string `json:"storage_class,omitempty"`
+}
+
+// Page is one upstream page. An empty page may have a Next.
+type Page struct {
+	Prefixes []string
+	Entries  []Entry
+	Next     string
+}
+
+// Ref names one object. Version is empty for the current one.
+type Ref struct {
+	Bucket, Key, Version string
+}
+
+// Pin holds a read to the version Stat saw: S3 uses Version and ETag, GCS
+// Version (the generation).
+type Pin struct {
+	Version, ETag string
+}
+
+// Object is one object's metadata.
+type Object struct {
+	Size            int64             `json:"size"`
+	Updated         string            `json:"updated,omitempty"`
+	Created         string            `json:"created,omitempty"`
+	ContentType     string            `json:"content_type,omitempty"`
+	ContentEncoding string            `json:"content_encoding,omitempty"`
+	ETag            string            `json:"etag,omitempty"`
+	Version         string            `json:"version,omitempty"`
+	StorageClass    string            `json:"storage_class,omitempty"`
+	ArchiveStatus   string            `json:"archive_status,omitempty"`
+	Restore         string            `json:"restore,omitempty"`
+	Encryption      string            `json:"encryption,omitempty"`
+	UserMetadata    map[string]string `json:"user_metadata,omitempty"`
+
+	Pin Pin `json:"-"`
+}
+
+// Range is Length bytes from Offset. Length is at least 1.
+type Range struct {
+	Offset, Length int64
+}
+
+// Time writes t as results do: UTC, to the second; "" for no time.
+func Time(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
