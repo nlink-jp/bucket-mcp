@@ -8,6 +8,29 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 
 [English](README.md)
 
+## ツール
+
+| ツール | 内容 |
+|---|---|
+| `list_buckets` | 設定した AWS アカウントか Google Cloud プロジェクトのバケット |
+| `list_objects` | 接頭辞の下のオブジェクト。1 階層ずつか、すべて |
+| `stat_object` | 1 オブジェクトのメタデータ |
+| `read_object` | オブジェクトの UTF-8 テキスト。1 ページずつ |
+| `get_usage` | 使い方の全体とエラーの表 |
+
+圧縮されたオブジェクトとバイナリは断る。読む側に課金されるもの（Requester Pays）も断る。
+
+## 設定
+
+[config.example.toml](config.example.toml) を `~/.config/bucket-mcp/config.toml` に写す。
+書くのは AWS のプロファイル名と Google Cloud のプロジェクト（どちらか一方でもよい）で、
+資格情報は書かない。サインインは普段どおり `aws sso login` と
+`gcloud auth application-default login` で行う。環境変数の `AWS_*` と
+`GOOGLE_APPLICATION_CREDENTIALS` は使わない。
+
+`bucket-mcp serve` を stdio の MCP サーバとして登録する。別のアカウントを使うには、
+`serve --config <ファイル>` でもう 1 つ登録する。
+
 ## ビルド
 
 ```bash

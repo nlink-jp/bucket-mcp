@@ -29,6 +29,11 @@ internal/config/     strict TOML, limits
 internal/objuri/     s3:// and gs:// addresses, the key kept byte for byte
 internal/toolerr/    error codes and their documented list
 internal/textpage/   text or not, and cutting at character boundaries (pure)
+internal/store/      what both providers share: types, continuation tokens, bounded lists, body reads
+internal/gcsstore/   GCS over its JSON API; tokens from the user's ADC
+internal/s3store/    S3 over the AWS SDK; one profile, region discovery
+internal/tools/      the MCP tools and get_usage
+internal/childtest/  runs a test in a child with a temporary HOME and no network
 config.example.toml  template
 ```
 
@@ -37,4 +42,13 @@ config.example.toml  template
 - `os.Stdin` and `os.Stderr` are the null device while serving. Use the
   streams `cmd` keeps; `fmt.Fprintln(os.Stderr, …)` shows nothing.
 - The AWS SDK fixes its default file paths when its package is initialised:
-  `t.Setenv("HOME", …)` does not redirect them.
+  `t.Setenv("HOME", …)` does not redirect them. Use `childtest.Home`.
+- A profile's `endpoint_url` does not cover SSO and STS. A fake for them needs a
+  `services` section, or the test reaches the real AWS (childtest blocks that).
+- The SDK honours `aws.AnonymousCredentials` only when a client is made, not as
+  an option of one call.
+- The SDK reads any 200 as a list; what is not a list comes out empty. Both
+  stores check that the answer names itself before believing it is empty.
+- Errors from getting AWS credentials are marked and do not unwrap. Keep it so:
+  the SDK would retry on what it finds inside, and their text can hold the
+  output of `credential_process`.

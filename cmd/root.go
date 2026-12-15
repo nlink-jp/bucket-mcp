@@ -54,6 +54,7 @@ sandbox, is the only one that opens them.`,
 	root.SetIn(s.in)
 	root.SetOut(s.out)
 	root.SetErr(s.err)
+	root.AddCommand(newServe(s))
 	return root
 }
 
