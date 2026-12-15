@@ -219,7 +219,7 @@ The other tools only read. `download_object` writes, within these limits:
 - an existing file is replaced only with `overwrite`
 - a file appears under its name only when it is complete and its size matches,
   and its checksum too where the provider gives one for the whole object (S3
-  gives none for an object uploaded in parts)
+  may give none for an object uploaded in parts)
 - at most `download_max_bytes` (1 GiB unless you change it) per call
 
 It does not judge the content: an object written by someone else reaches your
