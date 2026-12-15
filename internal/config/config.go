@@ -26,9 +26,11 @@ const (
 	DefaultReadMaxBytes     = 1 << 20
 	DefaultListDefault      = 1000
 	DefaultListMax          = 10000
+	DefaultDownloadMaxBytes = 1 << 30
 
 	ceilingReadMaxBytes = 2 << 20
 	ceilingListMax      = 50000
+	ceilingDownload     = 5 << 40
 )
 
 // AWS is the [aws] section.
@@ -40,6 +42,8 @@ type AWS struct {
 // GCP is the [gcp] section.
 type GCP struct {
 	Project string
+	// ServiceAccount is who to act as; "" is the signed-in user.
+	ServiceAccount string
 }
 
 // Limits is the [limits] section.
@@ -48,6 +52,7 @@ type Limits struct {
 	ReadMaxBytes     int64
 	ListDefault      int
 	ListMax          int
+	DownloadMaxBytes int64
 }
 
 // Config is the resolved configuration. AWS or GCP is nil when its section is
@@ -56,6 +61,7 @@ type Config struct {
 	AWS    *AWS
 	GCP    *GCP
 	Limits Limits
+	Path   string // the file read, absolute
 }
 
 type file struct {
@@ -64,13 +70,15 @@ type file struct {
 		Region  *string `toml:"region"`
 	} `toml:"aws"`
 	GCP *struct {
-		Project *string `toml:"project"`
+		Project        *string `toml:"project"`
+		ServiceAccount *string `toml:"impersonate_service_account"`
 	} `toml:"gcp"`
 	Limits struct {
 		ReadDefaultBytes *string `toml:"read_default_bytes"`
 		ReadMaxBytes     *string `toml:"read_max_bytes"`
 		ListDefault      *int    `toml:"list_default"`
 		ListMax          *int    `toml:"list_max"`
+		DownloadMaxBytes *string `toml:"download_max_bytes"`
 	} `toml:"limits"`
 }
 
@@ -116,6 +124,9 @@ func Load(path string, named bool) (*Config, error) {
 	cfg, err := resolve(&f)
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	if cfg.Path, err = filepath.Abs(path); err != nil {
+		return nil, fmt.Errorf("config %s: its place is unknown: %w", path, err)
 	}
 	return cfg, nil
 }
@@ -164,6 +175,13 @@ func resolve(f *file) (*Config, error) {
 		if err := text(&g.Project, f.GCP.Project, "[gcp] project"); err != nil {
 			return nil, err
 		}
+		const sa = "[gcp] impersonate_service_account"
+		if err := text(&g.ServiceAccount, f.GCP.ServiceAccount, sa); err != nil {
+			return nil, err
+		}
+		if g.ServiceAccount != "" && !serviceAccount.MatchString(g.ServiceAccount) {
+			return nil, errors.New(sa + " is not a service account's email address")
+		}
 		cfg.GCP = g
 	}
 	if cfg.AWS == nil && cfg.GCP == nil {
@@ -185,6 +203,10 @@ func resolve(f *file) (*Config, error) {
 		return nil, err
 	}
 	l.ListDefault, l.ListMax = int(def), int(max)
+	if _, l.DownloadMaxBytes, err = pair("", "download_max_bytes", nil, f.Limits.DownloadMaxBytes, ParseSize,
+		DefaultDownloadMaxBytes, DefaultDownloadMaxBytes, 1, ceilingDownload); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -200,6 +222,10 @@ func text(dst, src *string, name string) error {
 	*dst = *src
 	return nil
 }
+
+// serviceAccount is the form that goes into a request path: an address and
+// nothing that could change the path.
+var serviceAccount = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$`)
 
 // pair resolves a default and its maximum. Only a written value can be wrong:
 // a default left out follows a maximum set below it.

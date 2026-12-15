@@ -103,7 +103,8 @@ type Object struct {
 	Encryption      string            `json:"encryption,omitempty"`
 	UserMetadata    map[string]string `json:"user_metadata,omitempty"`
 
-	Pin Pin `json:"-"`
+	Pin    Pin    `json:"-"`
+	CRC32C string `json:"-"` // as GCS writes it; "" when there is none
 }
 
 // Range is Length bytes from Offset. Length is at least 1.

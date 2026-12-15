@@ -32,6 +32,7 @@ internal/textpage/   text or not, and cutting at character boundaries (pure)
 internal/store/      what both providers share: types, continuation tokens, bounded lists, body reads
 internal/gcsstore/   GCS over its JSON API; tokens from the user's ADC
 internal/s3store/    S3 over the AWS SDK; one profile, region discovery
+internal/save/       downloads into <work_dir>/bucket-mcp/, judged by pathguard
 internal/tools/      the MCP tools and get_usage
 internal/childtest/  runs a test in a child with a temporary HOME and no network
 config.example.toml  template
@@ -49,6 +50,13 @@ config.example.toml  template
   an option of one call.
 - The SDK reads any 200 as a list; what is not a list comes out empty. Both
   stores check that the answer names itself before believing it is empty.
+- The SDK's reading of ListObjectVersions loses entries when versions and
+  delete markers alternate, and ListObjectsV2's would too if S3 mixed keys and
+  prefixes (service/s3 v1.119.0). `versions.go` parses the XML; `List` checks
+  `KeyCount`. Pass `s.whole` to every list call: the SDK puts no limit on a
+  body that stalls.
+- S3's `Pin.Version` is set only when the caller named a version: sending the
+  one Stat returned needs `s3:GetObjectVersion`.
 - Errors from getting AWS credentials are marked and do not unwrap. Keep it so:
   the SDK would retry on what it finds inside, and their text can hold the
   output of `credential_process`.

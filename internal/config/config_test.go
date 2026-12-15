@@ -24,7 +24,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.AWS.Profile != "p" || cfg.AWS.Region != "" || cfg.GCP != nil {
 		t.Errorf("%+v", cfg)
 	}
-	if cfg.Limits != (Limits{64 << 10, 1 << 20, 1000, 10000}) {
+	if cfg.Limits != (Limits{64 << 10, 1 << 20, 1000, 10000, 1 << 30}) {
 		t.Errorf("limits %+v", cfg.Limits)
 	}
 }
@@ -43,11 +43,12 @@ func TestLimits(t *testing.T) {
 		body string
 		want Limits
 	}{
-		{"list_max = 500", Limits{64 << 10, 1 << 20, 500, 500}},
-		{"list_max = 50000", Limits{64 << 10, 1 << 20, 1000, 50000}},
-		{"list_default = 10000", Limits{64 << 10, 1 << 20, 10000, 10000}},
-		{`read_max_bytes = "32KiB"`, Limits{32 << 10, 32 << 10, 1000, 10000}},
-		{`read_max_bytes = "2MiB"` + "\n" + `read_default_bytes = "16"`, Limits{16, 2 << 20, 1000, 10000}},
+		{"list_max = 500", Limits{64 << 10, 1 << 20, 500, 500, 1 << 30}},
+		{"list_max = 50000", Limits{64 << 10, 1 << 20, 1000, 50000, 1 << 30}},
+		{"list_default = 10000", Limits{64 << 10, 1 << 20, 10000, 10000, 1 << 30}},
+		{`read_max_bytes = "32KiB"`, Limits{32 << 10, 32 << 10, 1000, 10000, 1 << 30}},
+		{`download_max_bytes = "5120GiB"`, Limits{64 << 10, 1 << 20, 1000, 10000, 5 << 40}},
+		{`read_max_bytes = "2MiB"` + "\n" + `read_default_bytes = "16"`, Limits{16, 2 << 20, 1000, 10000, 1 << 30}},
 	} {
 		cfg, err := load(t, "[gcp]\n[limits]\n"+c.body)
 		if err != nil || cfg.Limits != c.want {
@@ -55,6 +56,7 @@ func TestLimits(t *testing.T) {
 		}
 	}
 	for _, body := range []string{
+		`download_max_bytes = "0"`, `download_max_bytes = "5121GiB"`, `download_max_bytes = ""`,
 		"list_max = 0", "list_max = 50001", "list_max = -1", "list_default = 0", "list_default = 10001",
 		"list_default = 600\nlist_max = 500",
 		`read_max_bytes = "2.1MiB"`, `read_max_bytes = "15"`, `read_default_bytes = "15"`, `read_default_bytes = "2MiB"`,
@@ -74,6 +76,8 @@ func TestRefusals(t *testing.T) {
 		"blank profile":       {"[aws]\nprofile = \" \"", "[aws] profile"},
 		"empty region":        {"[aws]\nprofile = \"p\"\nregion = \"\"", "[aws] region"},
 		"empty project":       {"[gcp]\nproject = \"\"", "[gcp] project"},
+		"empty account":       {"[gcp]\nimpersonate_service_account = \"\"", "impersonate_service_account"},
+		"account with a path": {"[gcp]\nimpersonate_service_account = \"a/b@c\"", "impersonate_service_account"},
 		"unknown key":         {"[aws]\nprofile = \"p\"\naccess_key = \"x\"", "aws.access_key"},
 		"unknown section":     {"[gcp]\n[azure]\n", "azure"},
 	} {

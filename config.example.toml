@@ -14,3 +14,4 @@ profile = "example-readonly"     # a profile in ~/.aws/config
 # read_max_bytes     = "1MiB"    # at most 2MiB
 # list_default       = 1000
 # list_max           = 10000     # at most 50000
+# download_max_bytes = "1GiB"    # at most 5120GiB

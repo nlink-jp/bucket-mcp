@@ -174,7 +174,7 @@ func TestAnAnswerThatIsNotAListIsNotAnEmptyOne(t *testing.T) {
 func TestStat(t *testing.T) {
 	s, f := newFake(t,
 		answer{status: 200, body: `{"size":"5","updated":"2026-01-02T03:04:05Z","timeCreated":"2026-01-01T00:00:00Z","contentType":"text/plain",
-			"contentEncoding":"gzip","etag":"E","generation":"99","storageClass":"ARCHIVE","metadata":{"k":"v"}}`},
+			"contentEncoding":"gzip","etag":"E","generation":"99","storageClass":"ARCHIVE","crc32c":"4waSgw==","metadata":{"k":"v"}}`},
 		answer{status: 200, body: `{"size":"5","generation":"99","kmsKeyName":"projects/p/SECRETKEYNAME"}`},
 		answer{status: 200, body: `{"size":"5","generation":"99","customerEncryption":{"keySha256":"x"}}`},
 		answer{status: 200, body: `{"generation":"99"}`},
@@ -183,7 +183,7 @@ func TestStat(t *testing.T) {
 	)
 	o, err := s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "dir/a+b &?#%.txt", Version: "98"})
 	if err != nil || o.Size != 5 || o.Created != "2026-01-01T00:00:00Z" || o.ContentEncoding != "gzip" || o.Version != "99" ||
-		o.Pin.Version != "99" || o.Encryption != "google-managed" || o.UserMetadata["k"] != "v" || o.StorageClass != "ARCHIVE" {
+		o.Pin.Version != "99" || o.Encryption != "google-managed" || o.UserMetadata["k"] != "v" || o.StorageClass != "ARCHIVE" || o.CRC32C != "4waSgw==" || !strings.Contains(f.requests[0].URL.Query().Get("fields"), "crc32c") {
 		t.Errorf("%+v, %v", o, err)
 	}
 	if got, want := f.requests[0].URL.EscapedPath(), "/storage/v1/b/bkt/o/dir%2Fa%2Bb%20%26%3F%23%25.txt"; got != want {

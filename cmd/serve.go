@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/nlink-jp/mcptool"
 	"github.com/nlink-jp/mcptool/serve"
@@ -66,7 +67,11 @@ func newServer(cfg *config.Config, logger *slog.Logger) (*mcptool.Server, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := tools.Register(srv, stores, cfg.Limits); err != nil {
+	own := []string{cfg.Path}
+	if p, err := config.DefaultPath(); err == nil {
+		own = append(own, filepath.Dir(p))
+	}
+	if err := tools.Register(srv, stores, cfg.Limits, own); err != nil {
 		return nil, err
 	}
 	return srv, nil

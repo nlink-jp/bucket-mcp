@@ -14,11 +14,19 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 |---|---|
 | `list_buckets` | 設定した AWS アカウントか Google Cloud プロジェクトのバケット |
 | `list_objects` | 接頭辞の下のオブジェクト。1 階層ずつか、すべて |
+| `list_object_versions` | 接頭辞の下のすべての版。削除されたものも含む |
 | `stat_object` | 1 オブジェクトのメタデータ |
 | `read_object` | オブジェクトの UTF-8 テキスト。1 ページずつ |
+| `download_object` | 1 オブジェクトを、そのまま `<work_dir>/bucket-mcp/` に保存する |
 | `get_usage` | 使い方の全体とエラーの表 |
 
-圧縮されたオブジェクトとバイナリは断る。読む側に課金されるもの（Requester Pays）も断る。
+`stat_object`・`read_object`・`download_object` には `version` を渡せる。
+`read_object` は圧縮されたオブジェクトとバイナリを断るので、それらは download する。
+読む側に課金されるもの（Requester Pays）は断る。
+
+download が既存のファイルを置き換えるのは `overwrite` を渡したときだけである。ファイルが
+目的の名前で現れるのは、最後まで届き、大きさとチェックサムが合ったときに限る。途中でサーバが
+強制終了されると、`.bucket-mcp-*.part` か空のファイルが残ることがある。後から自動では消さない。
 
 ## 設定
 

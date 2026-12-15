@@ -22,7 +22,7 @@ func (h *handlers) usage() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `# bucket-mcp
 
-Read-only access to Amazon S3 and Google Cloud Storage.
+Reads Amazon S3 and Google Cloud Storage; writes to neither.
 Configured here: %[1]s.
 
 ## Third-party data
@@ -55,6 +55,13 @@ byte for byte: do not percent-encode it; ? and # are ordinary characters.
 - read_object(uri, version, offset, max_bytes)
   UTF-8 text from byte offset.
 
+- download_object(uri, work_dir, version, filename, overwrite)
+  Stores the object's bytes as they are, compressed ones still compressed, in
+  <work_dir>/bucket-mcp/ and returns the path and SHA-256. work_dir is
+  required: the absolute path of a directory you can read back. The name is
+  what follows the last / of the key, unless filename is given. An existing
+  file is refused unless overwrite is true.
+
 version is one that list_object_versions gave; without it, the current one.
 
 All sizes and offsets are bytes; all times are UTC.
@@ -75,12 +82,13 @@ pass version to stay with one.
 
 - max_entries: default %[3]d, at most %[4]d
 - max_bytes: default %[5]d, between %[6]d and %[7]d
+- download_object: objects up to %[8]d bytes
 
 ## What is refused
 
-- Compressed objects (a Content-Encoding, or gzip content): compressed. They
-  are not decompressed.
-- Binary content, and text that is not UTF-8: not_text.
+- By read_object, compressed objects (a Content-Encoding, or gzip content):
+  compressed. Nothing is decompressed here.
+- By read_object, binary content and text that is not UTF-8: not_text.
 - Anything that would bill the reader (Requester Pays).
 
 ## Errors
@@ -90,7 +98,7 @@ upstream_code and request_id from the provider; its own text is never passed on.
 
 | code | cause | what to do | retryable |
 |---|---|---|---|
-`, strings.Join(configured, ", "), store.MaxListBytes>>20, h.limits.ListDefault, h.limits.ListMax, h.limits.ReadDefaultBytes, textpage.MinBytes, h.limits.ReadMaxBytes)
+`, strings.Join(configured, ", "), store.MaxListBytes>>20, h.limits.ListDefault, h.limits.ListMax, h.limits.ReadDefaultBytes, textpage.MinBytes, h.limits.ReadMaxBytes, h.limits.DownloadMaxBytes)
 	for _, c := range toolerr.Codes {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.Code, c.Cause, c.Recovery, c.Retryable)
 	}

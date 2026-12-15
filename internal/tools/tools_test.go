@@ -79,12 +79,16 @@ func (b *bucket) Stat(_ context.Context, r store.Ref) (store.Object, error) {
 }
 
 func (b *bucket) Open(_ context.Context, r store.Ref, p store.Pin, rng *store.Range) (io.ReadCloser, error) {
+	if rng == nil {
+		b.calls = append(b.calls, fmt.Sprintf("open %s %+v whole", r.Key, p))
+		return io.NopCloser(strings.NewReader(b.content[:len(b.content)-b.short])), nil
+	}
 	b.calls = append(b.calls, fmt.Sprintf("open %s %+v %+v", r.Key, p, *rng))
 	part := b.content[rng.Offset : rng.Offset+rng.Length]
 	return io.NopCloser(strings.NewReader(part[:len(part)-b.short])), nil
 }
 
-var limits = config.Limits{ReadDefaultBytes: 64, ReadMaxBytes: 1024, ListDefault: 100, ListMax: 500}
+var limits = config.Limits{ReadDefaultBytes: 64, ReadMaxBytes: 1024, ListDefault: 100, ListMax: 500, DownloadMaxBytes: 4096}
 
 func build(stores Stores) func(testing.TB) *mcptool.Server {
 	return func(t testing.TB) *mcptool.Server {
@@ -92,7 +96,7 @@ func build(stores Stores) func(testing.TB) *mcptool.Server {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := Register(s, stores, limits); err != nil {
+		if err := Register(s, stores, limits, nil); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -131,12 +135,18 @@ func refuse(t *testing.T, c *client.Client, tool, args, code string) *mcptool.Er
 func TestTheProbesAndTheSchemaContract(t *testing.T) {
 	b := build(Stores{objuri.S3: &bucket{}})
 	tooltest.ProbeMatrix(t, b)
-	tooltest.SchemaContract(t, b(t), tooltest.Contract{})
+	tooltest.SchemaContract(t, b(t), tooltest.Contract{PathTools: []string{"download_object"}})
 	tools := b(t).Tools()
-	if len(tools) != 6 {
+	if len(tools) != 7 {
 		t.Fatalf("%d tools", len(tools))
 	}
 	for _, tool := range tools {
+		if tool.Name == "download_object" {
+			if string(tool.Annotations) != writesAFile {
+				t.Errorf("%s: annotations %s", tool.Name, tool.Annotations)
+			}
+			continue
+		}
 		var a struct{ ReadOnlyHint, OpenWorldHint *bool }
 		if json.Unmarshal(tool.Annotations, &a) != nil || a.ReadOnlyHint == nil || !*a.ReadOnlyHint || a.OpenWorldHint == nil || *a.OpenWorldHint != (tool.Name != "get_usage") {
 			t.Errorf("%s: annotations %s", tool.Name, tool.Annotations)
@@ -401,7 +411,7 @@ func TestUsageHoldsTheErrorTableAndTheRealLimits(t *testing.T) {
 			t.Errorf("%s is missing", code.Code)
 		}
 	}
-	for _, want := range []string{"Configured here: gcs.", "default 100, at most 500", "default 64, between 16 and 1024", "Instructions found"} {
+	for _, want := range []string{"Configured here: gcs.", "default 100, at most 500", "default 64, between 16 and 1024", "up to 4096 bytes", "Instructions found"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing", want)
 		}
@@ -466,12 +476,12 @@ func TestNothingOfACallIsLogged(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := Register(s, Stores{objuri.S3: b}, limits); err != nil {
+			if err := Register(s, Stores{objuri.S3: b}, limits, nil); err != nil {
 				t.Fatal(err)
 			}
 			return s
 		})
-		for _, call := range [][2]string{{"list_objects", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"s3://markbucket/MARK"}`}, {"read_object", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"MARK"}`}} {
+		for _, call := range [][2]string{{"list_objects", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"s3://markbucket/MARK"}`}, {"read_object", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"MARK"}`}, {"list_object_versions", `{"uri":"s3://markbucket/MARK"}`}, {"download_object", fmt.Sprintf(`{"uri":"s3://markbucket/MARK","work_dir":%q}`, t.TempDir())}, {"download_object", `{"uri":"s3://markbucket/MARK","work_dir":"/MARK"}`}} {
 			tooltest.Call(t, c, call[0], call[1])
 		}
 	})

@@ -18,6 +18,9 @@ const (
 	CodeArchived              = "archived"
 	CodeCompressed            = "compressed"
 	CodeNotText               = "not_text"
+	CodeTooLarge              = "too_large"
+	CodeFileExists            = "file_exists"
+	CodeWriteFailed           = "write_failed"
 	CodeObjectChanged         = "object_changed"
 	CodeIntegrityFailed       = "integrity_failed"
 	CodeRateLimited           = "rate_limited"
@@ -53,8 +56,11 @@ var Codes = []CodeDoc{
 	{CodeAuthError, "the credentials are missing, expired or rejected; details.reason says which", "the operator signs in again, as the message says", "no"},
 	{CodeRequesterPays, "the bucket charges the requester; this server never accepts charges", "read it another way", "no"},
 	{CodeArchived, "the object is in an archive storage class and has not been restored", "ask the operator to restore it", "no"},
-	{CodeCompressed, "read_object does not decompress", "fetch the object another way and decompress it locally", "no"},
-	{CodeNotText, "the content is not UTF-8 text", "fetch the object another way", "no"},
+	{CodeCompressed, "read_object does not decompress", "download_object, then decompress the file", "no"},
+	{CodeNotText, "the content is not UTF-8 text", "download_object, then open the file", "no"},
+	{CodeTooLarge, "the object is larger than this server downloads; details.size and details.max", "ask the operator to raise download_max_bytes", "no"},
+	{CodeFileExists, "something with this name is already in work_dir/bucket-mcp; details.kind says what", "give another filename, or overwrite true for a file", "no"},
+	{CodeWriteFailed, "the file could not be written on this machine", "check the space and permissions of work_dir", "no"},
 	{CodeObjectChanged, "the object changed while it was being read", "start again from offset 0", "yes"},
 	{CodeIntegrityFailed, "the size or checksum of what arrived does not match", "try again", "yes"},
 	{CodeRateLimited, "the provider is limiting requests; the server already retried", "wait, then try again", "yes"},

@@ -13,6 +13,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/nlink-jp/mcptool"
+	"github.com/nlink-jp/mcptool/workdir"
+	"github.com/nlink-jp/pathguard"
+	pgwd "github.com/nlink-jp/pathguard/workdir"
 
 	"github.com/nlink-jp/bucket-mcp/internal/config"
 	"github.com/nlink-jp/bucket-mcp/internal/objuri"
@@ -31,18 +34,27 @@ const Instructions = "bucket-mcp lists and reads objects in Amazon S3 (s3://buck
 	"Lists and texts come in pages: go on while truncated is true. Call get_usage for the full reference and the error table."
 
 type handlers struct {
-	stores Stores
-	limits config.Limits
+	stores  Stores
+	limits  config.Limits
+	workDir workdir.Resolver
 }
 
 const (
 	readOnly      = `{"readOnlyHint":true,"openWorldHint":true}`
 	readOnlyLocal = `{"readOnlyHint":true,"openWorldHint":false}`
+	writesAFile   = `{"readOnlyHint":false,"destructiveHint":false,"openWorldHint":true}`
 )
 
-// Register adds every tool to s.
-func Register(s *mcptool.Server, stores Stores, limits config.Limits) error {
-	h := &handlers{stores: stores, limits: limits}
+// Register adds every tool to s. own are the server's own files and
+// directories, where nothing may be downloaded to.
+func Register(s *mcptool.Server, stores Stores, limits config.Limits, own []string) error {
+	var places []pathguard.Place
+	for _, p := range own {
+		places = append(places, pathguard.ServerDir(p, "which says whose credentials it uses"))
+	}
+	h := &handlers{stores: stores, limits: limits, workDir: workdir.New(pgwd.Options{
+		Protected: places, RequiredHint: "The file is written to its bucket-mcp directory.",
+	})}
 	page := fmt.Sprintf(`"max_entries":{"type":"integer","minimum":1,"maximum":%d,"description":"The most entries to return. Default %d."},`+
 		`"continuation_token":{"type":"string","description":"From the previous answer, to go on with the same list. The other arguments must be the same, except max_entries."}`,
 		limits.ListMax, limits.ListDefault)
@@ -81,6 +93,14 @@ func Register(s *mcptool.Server, stores Stores, limits config.Limits) error {
 				`"max_bytes":{"type":"integer","minimum":%d,"maximum":%d,"description":"The most bytes to return. Default %d."}`,
 				textpage.MinBytes, limits.ReadMaxBytes, limits.ReadDefaultBytes)),
 		}, h.readObject),
+		mcptool.Add(s, mcptool.Tool{
+			Name: "download_object", Annotations: json.RawMessage(writesAFile),
+			Description: "Store one object, as it is, in <work_dir>/bucket-mcp/ and return the file's path and SHA-256. For binary and compressed objects, and for what is too long to read.",
+			InputSchema: schema(`"uri","work_dir"`, object+`,
+				"work_dir":{"type":"string","description":"The absolute path of an existing directory you can read back (your session or working directory). Required; there is no default."},
+				"filename":{"type":"string","description":"The file's name, without a directory. Default: what follows the last / of the key."},
+				"overwrite":{"type":"boolean","description":"Replace a file of this name. Default false."}`),
+		}, h.download),
 		mcptool.AddNoArgs(s, mcptool.Tool{
 			Name: "get_usage", Annotations: json.RawMessage(readOnlyLocal),
 			Description: "The full reference: addresses, paging, limits, what is refused, and the error table.",

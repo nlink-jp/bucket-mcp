@@ -16,12 +16,20 @@ are in [docs/en](docs/en/bucket-mcp-rfp.md).
 |---|---|
 | `list_buckets` | Buckets of the configured AWS account or Google Cloud project |
 | `list_objects` | Objects under a prefix, one level at a time or all |
+| `list_object_versions` | Every version under a prefix, deleted ones included |
 | `stat_object` | One object's metadata |
 | `read_object` | An object's UTF-8 text, a page at a time |
+| `download_object` | One object, as it is, into `<work_dir>/bucket-mcp/` |
 | `get_usage` | The full reference and the error table |
 
-Compressed and binary objects are refused, and so is anything that would bill
-the reader (Requester Pays).
+`stat_object`, `read_object` and `download_object` take a `version`.
+`read_object` refuses compressed and binary objects; download those. Anything
+that would bill the reader (Requester Pays) is refused.
+
+A download replaces a file only with `overwrite`, and a file appears under its
+name only when it is complete and its size and checksum match. If the server is
+killed in the middle, a `.bucket-mcp-*.part` file or an empty file can remain;
+neither is removed later.
 
 ## Configuration
 

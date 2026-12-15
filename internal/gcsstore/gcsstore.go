@@ -117,6 +117,7 @@ type object struct {
 	KMSKeyName         string            `json:"kmsKeyName"`
 	CustomerEncryption *struct{}         `json:"customerEncryption"`
 	Metadata           map[string]string `json:"metadata"`
+	CRC32C             string            `json:"crc32c"`
 	TimeDeleted        *time.Time        `json:"timeDeleted"` // set on a noncurrent version
 }
 
@@ -208,7 +209,7 @@ func escapeName(name string) string {
 }
 
 func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
-	q := url.Values{"fields": {"size,updated,timeCreated,contentType,contentEncoding,etag,generation,storageClass,kmsKeyName,customerEncryption,metadata"}}
+	q := url.Values{"fields": {"size,updated,timeCreated,contentType,contentEncoding,etag,generation,storageClass,kmsKeyName,customerEncryption,metadata,crc32c"}}
 	if r.Version != "" {
 		q.Set("generation", r.Version)
 	}
@@ -226,7 +227,7 @@ func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
 	out := store.Object{
 		Size: size, Updated: store.Time(o.Updated), Created: store.Time(o.TimeCreated), ContentType: o.ContentType,
 		ContentEncoding: o.ContentEncoding, ETag: o.ETag, Version: o.Generation, StorageClass: o.StorageClass,
-		Encryption: "google-managed", UserMetadata: o.Metadata, Pin: store.Pin{Version: o.Generation},
+		Encryption: "google-managed", UserMetadata: o.Metadata, Pin: store.Pin{Version: o.Generation}, CRC32C: o.CRC32C,
 	}
 	switch {
 	case o.CustomerEncryption != nil:
