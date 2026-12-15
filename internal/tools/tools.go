@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -176,7 +177,11 @@ func (h *handlers) listBuckets(ctx context.Context, a listBucketsArgs) (any, err
 			return 0, 0, "", err
 		}
 		out.Buckets = append(out.Buckets, page.Buckets...)
-		out.Unreachable = append(out.Unreachable, page.Unreachable...)
+		for _, name := range page.Unreachable { // a later page may name them again
+			if !slices.Contains(out.Unreachable, name) {
+				out.Unreachable = append(out.Unreachable, name)
+			}
+		}
 		return len(page.Buckets), size(page.Buckets) + size(page.Unreachable), page.Next, nil
 	})
 	if err != nil {
@@ -424,7 +429,7 @@ func (h *handlers) readObject(ctx context.Context, a readArgs) (any, error) {
 	case errors.Is(err, textpage.ErrCompressed):
 		return nil, compressed()
 	case err != nil:
-		return nil, mcptool.NewError(toolerr.CodeNotText, "the object is not UTF-8 text")
+		return nil, mcptool.NewError(toolerr.CodeNotText, "the object is not UTF-8 text; use download_object")
 	}
 	out.Offset, out.ReturnedBytes, out.Text = a.Offset+int64(skipped), len(text), text
 	if next := out.Offset + int64(len(text)); next < o.Size {
@@ -447,5 +452,5 @@ func encoded(v string) bool {
 }
 
 func compressed() *mcptool.Error {
-	return mcptool.NewError(toolerr.CodeCompressed, "the object is stored compressed, and this server does not decompress")
+	return mcptool.NewError(toolerr.CodeCompressed, "the object is stored compressed, and this server does not decompress; use download_object")
 }

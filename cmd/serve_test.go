@@ -50,7 +50,12 @@ func command(t *testing.T, home string, env []string, args ...string) *exec.Cmd 
 
 func start(t *testing.T, home string, env ...string) *process {
 	t.Helper()
-	p := &process{Cmd: command(t, home, env, "serve"), lines: make(chan string, 16)}
+	return startWith(t, home, env, "serve")
+}
+
+func startWith(t *testing.T, home string, env []string, args ...string) *process {
+	t.Helper()
+	p := &process{Cmd: command(t, home, env, args...), lines: make(chan string, 16)}
 	p.Stderr = &p.stderr
 	var err error
 	if p.in, err = p.StdinPipe(); err != nil {
@@ -209,5 +214,72 @@ func TestServe(t *testing.T) {
 	}
 	if strings.Count(log, "level=WARN") != 2 || strings.Count(log, "\n") != 2 {
 		t.Errorf("want one warning for AWS_ and one for GOOGLE_APPLICATION_CREDENTIALS: %s", log)
+	}
+}
+
+// What a failing sign-in says reaches neither the answer nor the log.
+func TestAFailingSourceIsNotQuoted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the credential_process line is for a Unix shell")
+	}
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"MARK"}`)
+	}))
+	defer issuer.Close()
+	home := t.TempDir()
+	helper := filepath.Join(home, "helper.sh")
+	write(t, helper, "echo MARK\necho MARK >&2\nexit 1\n")
+	write(t, filepath.Join(home, ".aws", "config"), fmt.Sprintf("[profile p]\ncredential_process = /bin/sh %s\nendpoint_url = %s\n", helper, issuer.URL))
+	write(t, filepath.Join(home, ".config", "gcloud", "application_default_credentials.json"),
+		fmt.Sprintf(`{"type":"authorized_user","client_id":"MARK","client_secret":"MARK","refresh_token":"MARK","token_uri":%q}`, issuer.URL))
+	write(t, configPath(home), "[aws]\nprofile = \"p\"\n[gcp]\nproject = \"project\"\n")
+	p := start(t, home)
+	for i, c := range []struct{ provider, reason string }{{"s3", "credential_source_failed"}, {"gcs", "expired"}} {
+		if got := p.call(t, i+1, "list_buckets", fmt.Sprintf(`{"provider":%q}`, c.provider)); !strings.Contains(got, c.reason) || strings.Contains(got, "MARK") {
+			t.Errorf("%s: %s", c.provider, got)
+		}
+	}
+	if log := p.end(t); log != "" {
+		t.Errorf("the log says %q", log)
+	}
+}
+
+// No download reaches the config in use, one beside it in a directory a
+// download can land in, or the default config directory.
+func TestNoDownloadReachesTheConfigs(t *testing.T) {
+	home := t.TempDir()
+	write(t, configPath(home), "[aws]\nprofile = \"p\"\n")
+	dir := filepath.Join(home, "elsewhere", "bucket-mcp")
+	write(t, filepath.Join(dir, "dev.toml"), "[aws]\nprofile = \"p\"\n")
+	write(t, filepath.Join(dir, "prod.toml"), "mine")
+	linked := filepath.Join(home, "linked", "bucket-mcp")
+	write(t, filepath.Join(linked, "real.toml"), "[aws]\nprofile = \"p\"\n")
+	link := filepath.Join(home, "link.toml")
+	if err := os.Symlink(filepath.Join(linked, "real.toml"), link); err != nil {
+		t.Skip("links cannot be made here")
+	}
+	plain := filepath.Join(home, "project")
+	write(t, filepath.Join(plain, "bucket.toml"), "[aws]\nprofile = \"p\"\n")
+	get := func(config, workDir, name string) string {
+		p := startWith(t, home, nil, "serve", "--config", config)
+		defer p.end(t)
+		return p.call(t, 1, "download_object", fmt.Sprintf(`{"uri":"s3://bkt/%s","work_dir":%q,"overwrite":true}`, name, workDir))
+	}
+	for _, c := range []struct{ config, workDir, name string }{
+		{filepath.Join(dir, "dev.toml"), filepath.Dir(dir), "dev.toml"},
+		{filepath.Join(dir, "dev.toml"), filepath.Dir(dir), "prod.toml"},
+		{filepath.Join(dir, "dev.toml"), filepath.Join(home, ".config"), "config.toml"},
+		{link, filepath.Dir(linked), "real.toml"},
+	} {
+		if got := get(c.config, c.workDir, c.name); !strings.Contains(got, "work_dir_denied") {
+			t.Errorf("%+v: %s", c, got)
+		}
+	}
+	// A config elsewhere does not close the work directories around it: this
+	// one is stopped later, for want of a profile.
+	if got := get(filepath.Join(plain, "bucket.toml"), plain, "bucket.toml"); !strings.Contains(got, "profile_invalid") {
+		t.Errorf("beside a config: %s", got)
 	}
 }

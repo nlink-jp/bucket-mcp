@@ -55,7 +55,7 @@ func (h *handlers) download(ctx context.Context, a downloadArgs) (any, error) {
 		return nil, err
 	}
 	if max := h.limits.DownloadMaxBytes; o.Size > max {
-		return nil, mcptool.NewError(toolerr.CodeTooLarge, "the object is larger than this server downloads").With("size", o.Size).With("max", max)
+		return nil, mcptool.NewError(toolerr.CodeTooLarge, "the object is larger than this server downloads; the operator can raise download_max_bytes").With("size", o.Size).With("max", max)
 	}
 	body, err := s.Open(ctx, ref, o.Pin, nil)
 	if err != nil {

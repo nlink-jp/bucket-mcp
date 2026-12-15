@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/nlink-jp/mcptool"
@@ -13,10 +12,9 @@ import (
 	"github.com/nlink-jp/bucket-mcp/internal/toolerr"
 )
 
-// refusal maps an answer other than 200 and 206, and closes it (design §10.2).
-func refusal(ctx context.Context, resp *http.Response, o op) *mcptool.Error {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-	_ = resp.Body.Close()
+// refusal maps an answer other than 200 and 206, whose body was read as far as
+// it came (design §10.2).
+func refusal(ctx context.Context, resp *http.Response, body []byte, o op) *mcptool.Error {
 	if c := store.Cancelled(ctx); c != nil {
 		return c
 	}

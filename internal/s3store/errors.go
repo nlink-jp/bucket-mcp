@@ -68,7 +68,7 @@ func mapError(ctx context.Context, err error, o op) *mcptool.Error {
 	fail := func(code, msg string) *mcptool.Error { return mcptool.NewError(code, msg).WithDetails(details) }
 	switch {
 	case up.Code == "RequestTimeTooSkewed":
-		return fail(toolerr.CodeAuthError, "S3 rejected the request because this machine's clock is wrong").With("reason", toolerr.ReasonRejected)
+		return fail(toolerr.CodeAuthError, "S3 rejected the request because this machine's clock is wrong; the operator corrects it").With("reason", toolerr.ReasonRejected)
 	case authCodes[up.Code] != "":
 		return fail(toolerr.CodeAuthError, "S3 rejected the credentials; "+signIn).With("reason", authCodes[up.Code])
 	case o.open && (up.Status == http.StatusNotFound || up.Status == http.StatusPreconditionFailed || up.Status == http.StatusRequestedRangeNotSatisfiable):
@@ -76,7 +76,7 @@ func mapError(ctx context.Context, err error, o op) *mcptool.Error {
 	case missingCodes[up.Code] != "" || up.Status == http.StatusNotFound || (o.version && up.Status == http.StatusMethodNotAllowed):
 		return notFound(fail, up, header, o)
 	case up.Code == "InvalidObjectState":
-		return fail(toolerr.CodeArchived, "the object is archived and must be restored before it can be read")
+		return fail(toolerr.CodeArchived, "the object is archived and must be restored before it can be read; this server does not restore it")
 	case o.version && up.Status == http.StatusBadRequest && up.Code == "InvalidArgument":
 		return fail(toolerr.CodeInvalidArguments, "S3 does not accept this version").With("argument", "version")
 	case up.Status == http.StatusForbidden:
@@ -98,7 +98,7 @@ func notFound(fail func(code, msg string) *mcptool.Error, up store.Upstream, hea
 	case marker && o.version:
 		msg = "this version is a delete marker and has no content"
 	case marker:
-		msg = "the object was deleted; an older version may still exist"
+		msg = "the object was deleted; list_object_versions shows the versions that remain"
 	case what == "":
 		what, msg = "unknown", "there is no such object, version or bucket"
 	default:

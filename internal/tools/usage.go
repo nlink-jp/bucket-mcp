@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nlink-jp/mcptool/workdir"
+
 	"github.com/nlink-jp/bucket-mcp/internal/objuri"
 	"github.com/nlink-jp/bucket-mcp/internal/store"
 	"github.com/nlink-jp/bucket-mcp/internal/textpage"
@@ -76,7 +78,9 @@ remains. Entries come in the provider's own order.
 Texts: while truncated is true, call again with offset = next_offset. A page
 never cuts a character, so it can be a few bytes shorter than max_bytes. If
 etag or version differs between two pages, the object changed: start again, or
-pass version to stay with one.
+pass version to stay with one. offset in the answer is up to 3 bytes after the
+one asked for when that was inside a character. If it moves although you passed
+next_offset, the data there is damaged.
 
 ## Limits
 
@@ -89,16 +93,19 @@ pass version to stay with one.
 - By read_object, compressed objects (a Content-Encoding, or gzip content):
   compressed. Nothing is decompressed here.
 - By read_object, binary content and text that is not UTF-8: not_text.
-- Anything that would bill the reader (Requester Pays).
+- Requester Pays buckets, which bill the reader.
 
 ## Errors
 
 {"code","message","details","retryable"}. details can hold http_status,
 upstream_code and request_id from the provider; its own text is never passed on.
+retryable is there only when it is true.
 
 | code | cause | what to do | retryable |
 |---|---|---|---|
 `, strings.Join(configured, ", "), store.MaxListBytes>>20, h.limits.ListDefault, h.limits.ListMax, h.limits.ReadDefaultBytes, textpage.MinBytes, h.limits.ReadMaxBytes, h.limits.DownloadMaxBytes)
+	fmt.Fprintf(&b, "| %s | work_dir is missing or cannot be used | give the absolute path of an existing directory you can read back | no |\n",
+		strings.Join([]string{workdir.CodeRequired, workdir.CodeInvalid, workdir.CodeNotFound, workdir.CodeNotWritable, workdir.CodeDenied}, ", "))
 	for _, c := range toolerr.Codes {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s |\n", c.Code, c.Cause, c.Recovery, c.Retryable)
 	}

@@ -129,7 +129,7 @@ It is anonymous because the header is returned regardless of permissions. Only t
 
 - When no version was named, the versionId that `Stat` returned is not sent with `Open`. Sending it needs `s3:GetObjectVersion` even for the current version, so a principal with only `s3:GetObject` could not read (measured on two public buckets: 200 without it, 403 with it). `IfMatch` reveals a change during the read. If the object is overwritten with the same content between `Stat` and `Open`, the `version` in the response is the one before the overwrite, but the content is the same
 - `ListObjectVersions` answers are read from the XML by our own code, not from what the SDK read. Each time a run of `Version` or `DeleteMarker` starts again, the SDK (service/s3 v1.119.0) drops the earlier entries of that kind (measured: a version, a delete marker and a version become 2 entries). S3 mixes the two. `ListObjectsV2` has the same weakness, so a `KeyCount` that differs from the keys plus the common prefixes is `upstream_error`
-- If a single key cannot be decoded, the page is `upstream_error`. A wrong key is never returned
+- If a single key cannot be decoded or is not UTF-8, the page is `upstream_error`. A wrong key is never returned
 - The option that accepts charges (`RequestPayer`) is set on no call
 - HeadObject errors have no body. On 400, 403 and 404 only, one GetObject with `Range: bytes=0-0` goes to the same target and the code is read from the error body. Only a code from a GET that answered 400, 403, 404 or 405 is used. For anything else (success, 416, 5xx, 429, a transport failure), only the HEAD status is mapped
 - Retries use the SDK's standard mode, three attempts in total. The maximum backoff is set to 5 seconds (the SDK default is 20)
@@ -164,7 +164,7 @@ It is anonymous because the header is returned regardless of permissions. Only t
 ### 6.3 Network timing (both providers)
 
 10 seconds to connect, 30 seconds to the response headers (both set explicitly, because the SDK's defaults differ). A body is cut off when not a single byte arrives for 60 seconds. There is no overall limit (download time depends on size).
-A failure part-way through a body is not retried.
+A failure part-way through a body is not retried. The body of an error response is under the same limit. When one is cut off there, GCS calls and S3's `Stat` map the status alone, which is known, and the other S3 calls answer `upstream_error`.
 
 Proxies follow `HTTPS_PROXY` and `NO_PROXY` (the Go and SDK default), for environments that can only get out through a company proxy. TLS verification does not change.
 
@@ -229,7 +229,7 @@ If the object changes between pages, `etag` or `version` changes. Passing `versi
 
 Arguments: `uri` (required), `work_dir` (required), `version`, `filename`, `overwrite` (default false).
 
-1. Resolve and judge work_dir (mcptool/workdir, with bucket-mcp's config directory added to the protected places)
+1. Resolve and judge work_dir (mcptool/workdir). The protected places gain the config file in use and the default config directory. The directory of a config named with `--config` is added only when it is called `bucket-mcp`: a download writes only directly under a directory of that name, so it cannot reach a config anywhere else. Adding it always would let a config directly under the home directory close every work_dir below it
 2. Decide the file name (§9.1). An unusable name is refused here
 3. Open the destination. If `overwrite` is false and the name exists, `file_exists`
 4. Call `Stat`. If `size` exceeds `download_max_bytes`, `too_large` (`details.size`, `details.max`)
@@ -333,7 +333,7 @@ In both tables, cancellation is decided by the caller's ctx, not by the SDK's er
 |---|---|
 | ctx cancelled | `cancelled` |
 | While fetching credentials (the mark of §5.1): transport failures, 5xx, 429 (throttling) and the 90-second cut-off | `upstream_error` |
-| Other failures to fetch credentials; `ExpiredToken`, `InvalidToken`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `RequestTimeTooSkewed` | `auth_error` |
+| Other failures to fetch credentials (the SDK gives every failure to renew an SSO token the type of an expiry, so one caused by a transport failure belongs to the row above); `ExpiredToken`, `InvalidToken`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, `RequestTimeTooSkewed` | `auth_error` |
 | 404, 412 and 416 from `Open` (`read_object` and `download_object` always call `Stat` first) | `object_changed` |
 | `NoSuchBucket`, `NoSuchKey`, `NoSuchVersion`, 404; 405 with a version given | `not_found` |
 | `InvalidObjectState` | `archived` |
@@ -349,6 +349,7 @@ In both tables, cancellation is decided by the caller's ctx, not by the SDK's er
 |---|---|
 | ctx cancelled | `cancelled` |
 | While fetching a token: transport failures, 5xx and 429 | `upstream_error` |
+| 200 to a token request with something that is not a token | `upstream_error` (signing in again would not help; not retried) |
 | Other failures to fetch a token; the second 401 | `auth_error` |
 | 404, 412 and 416 from `Open` | `object_changed` |
 | 400 with the reason `required`, `userProjectMissing` or `UserProjectMissing` | `requester_pays` (we always send the required arguments, so `required` can only mean this) |
@@ -357,7 +358,7 @@ In both tables, cancellation is decided by the caller's ctx, not by the SDK's er
 | 429 | `rate_limited` |
 | Anything else (including a 404 that is not JSON) | `upstream_error` |
 
-`details.reason` of `auth_error`: `no_credentials`, `profile_invalid`, `expired`, `rejected`, `unsupported_adc_type`, `impersonation_denied`, `impersonation_target_not_found`, `credential_source_failed`.
+`details.reason` of `auth_error`: `no_credentials`, `profile_invalid`, `expired`, `rejected`, `unsupported_adc_type`, `impersonation_denied`, `impersonation_target_not_found`, `credential_source_failed`. A session of `aws login` that is missing or has ended is `expired` too. The SDK's type is not exported, so it is recognised by the words `please reauthenticate`, which a test pins.
 The message says how to fix it (`aws sso login`, `gcloud auth application-default login`, granting `roles/iam.serviceAccountTokenCreator`) and does not name the profile or service account.
 
 ## 11. Test design

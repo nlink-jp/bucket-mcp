@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/bucket-mcp/internal/childtest"
@@ -157,7 +158,7 @@ func TestCredentialFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		sum := sha1.Sum([]byte("https://example.invalid/start"))
-		body := fmt.Sprintf(`{"accessToken":"MARK","expiresAt":%q}`, expires)
+		body := fmt.Sprintf(`{"accessToken":"MARK","expiresAt":%q,"refreshToken":"MARK","clientId":"MARK","clientSecret":"MARK"}`, expires)
 		if err := os.WriteFile(filepath.Join(dir, hex.EncodeToString(sum[:])+".json"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -170,6 +171,12 @@ func TestCredentialFailures(t *testing.T) {
 		return answer{status, nil, fmt.Sprintf(`<ErrorResponse><Error><Type>Sender</Type><Code>%s</Code><Message>MARK</Message></Error><RequestId>R</RequestId></ErrorResponse>`, code)}
 	}
 	const upstream = "upstream_error credentials retryable"
+	const nowhere = "http://127.0.0.1:1"
+	closed := func(config string) string {
+		return strings.ReplaceAll(config, c.services(), strings.ReplaceAll(c.services(), c.URL, nowhere))
+	}
+	// A session whose token is renewed when it has expired.
+	session := fmt.Sprintf("[profile p]\nsso_session = https://example.invalid/start\nsso_account_id = 1\nsso_role_name = r\nendpoint_url = %s\nservices = fakes\n[sso-session https://example.invalid/start]\nsso_start_url = https://example.invalid/start\nsso_region = us-east-1\n[services fakes]\nsso_oidc =\n  endpoint_url = %s\n", c.URL, nowhere)
 	for _, k := range []struct {
 		name, config string
 		token        string
@@ -186,6 +193,10 @@ func TestCredentialFailures(t *testing.T) {
 		{"sso, role not assigned", sso, future, ssoError(403, "ForbiddenException"), "auth_error rejected"},
 		{"sso, failing", sso, future, ssoError(500, "InternalError"), upstream},
 		{"sso, throttled", sso, future, ssoError(429, "TooManyRequestsException"), upstream},
+		{"sso, unreachable", closed(sso), future, answer{}, upstream},
+		{"sso, renewing the token while unreachable", session, "2020-01-01T00:00:00Z", answer{}, upstream},
+		{"role, unreachable", closed(role), "", answer{}, upstream},
+		{"aws login, never signed in", "[profile p]\nlogin_session = arn:aws:sts::1:assumed-role/MARK/MARK\nregion = us-east-1\nendpoint_url = " + c.URL + "\n", "", answer{}, "auth_error expired"},
 		{"role refused", role, "", stsError(403, "AccessDenied"), "auth_error rejected"},
 		{"role, expired source", role, "", stsError(403, "ExpiredToken"), "auth_error expired"},
 		{"role, throttled with 400", role, "", stsError(400, "Throttling"), upstream},
@@ -246,5 +257,26 @@ func TestAHangingSourceIsCutOff(t *testing.T) {
 	}
 	if code(err) == toolerr.CodeInternalError {
 		t.Error(err)
+	}
+}
+
+func TestTheLoadedConfig(t *testing.T) {
+	home := childtest.Home(t)
+	if home == "" {
+		return
+	}
+	writeConfig(t, home, "[profile with]\nregion = eu-west-1\n[profile without]\noutput = json\n")
+	for _, c := range []struct{ profile, region, want string }{
+		{"with", "ap-northeast-1", "ap-northeast-1"}, {"with", "", "eu-west-1"}, {"without", "", "us-east-1"},
+	} {
+		cfg, err := loader(c.profile, c.region)(ctx)
+		if err != nil || cfg.Region != c.want {
+			t.Errorf("%+v: %q, %v", c, cfg.Region, err)
+			continue
+		}
+		hc := cfg.HTTPClient.(*awshttp.BuildableClient)
+		if d, h := hc.GetDialer().Timeout, hc.GetTransport().ResponseHeaderTimeout; d != 10*time.Second || h != 30*time.Second {
+			t.Errorf("connecting may take %v, and the header %v", d, h)
+		}
 	}
 }

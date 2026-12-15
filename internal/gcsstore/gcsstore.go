@@ -303,8 +303,11 @@ func (s *Store) do(ctx, rctx context.Context, path string, q url.Values, h http.
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(rctx, http.MethodGet, u, nil)
+		// Each try can be given up alone. One that succeeds ends with rctx.
+		actx, giveUp := store.IdleContext(rctx)
+		req, err := http.NewRequestWithContext(actx, http.MethodGet, u, nil)
 		if err != nil {
+			giveUp(nil)
 			return nil, unexpected("the request could not be built")
 		}
 		for k, v := range h {
@@ -315,6 +318,7 @@ func (s *Store) do(ctx, rctx context.Context, path string, q url.Values, h http.
 		resp, err := s.hc.Do(req)
 		switch {
 		case err != nil:
+			giveUp(nil)
 			te := transport(ctx, err, "")
 			if te.Code == toolerr.CodeCancelled {
 				return nil, te
@@ -324,13 +328,13 @@ func (s *Store) do(ctx, rctx context.Context, path string, q url.Values, h http.
 			return resp, nil
 		case resp.StatusCode == http.StatusUnauthorized && !reminted:
 			// The token was revoked or expired early: one new one.
-			discard(resp)
+			s.refusalBody(resp, giveUp)
 			reminted = true
 			s.tokens.drop(token)
 			try--
 			continue
 		default:
-			last = refusal(ctx, resp, o)
+			last = refusal(ctx, resp, s.refusalBody(resp, giveUp), o)
 			if resp.StatusCode == http.StatusUnauthorized {
 				s.tokens.drop(token)
 			}
@@ -393,7 +397,11 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func discard(resp *http.Response) {
-	_, _ = io.CopyN(io.Discard, resp.Body, maxErrorBody)
-	_ = resp.Body.Close()
+// refusalBody reads and closes the body of a failed answer. One that stalls or
+// breaks is used as far as it came: the status is known.
+func (s *Store) refusalBody(resp *http.Response, giveUp context.CancelCauseFunc) []byte {
+	body := store.Guard(resp.Body, giveUp, maxErrorBody, s.idle, func(err error) error { return err })
+	defer func() { _ = body.Close() }()
+	b, _ := io.ReadAll(body)
+	return b
 }

@@ -1,6 +1,7 @@
 package gcsstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,8 +38,9 @@ const (
 // tokens holds the current access token. The ADC file is read again for each
 // new token, so a fresh sign-in is picked up without a restart.
 type tokens struct {
-	hc      *http.Client
+	hc      *http.Client // reads an answer whole before it passes it on
 	backoff time.Duration
+	limit   time.Duration                                                 // for one fetch
 	iam     string                                                        // where a service account's tokens come from
 	account string                                                        // the service account to act as, or ""
 	mint    func(ctx context.Context) (*oauth2.Token, http.Header, error) // the header of a failed answer
@@ -49,12 +51,32 @@ type tokens struct {
 }
 
 func newTokens(hc *http.Client, account string) *tokens {
-	t := &tokens{hc: hc, iam: iamBase, account: account, backoff: 500 * time.Millisecond, minting: make(chan struct{}, 1)}
+	whole := *hc
+	whole.Transport = wholeBody{hc.Transport}
+	t := &tokens{hc: &whole, iam: iamBase, account: account, backoff: 500 * time.Millisecond, limit: mintTimeout, minting: make(chan struct{}, 1)}
 	t.mint = t.fromADC
 	if account != "" {
 		t.mint = t.impersonated
 	}
 	return t
+}
+
+// wholeBody makes a body that is cut or stalls a failure of the request. The
+// oauth2 library tells one only in words, as it does an answer that is no token.
+type wholeBody struct{ next http.RoundTripper }
+
+func (w wholeBody) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := w.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	return resp, nil
 }
 
 func (t *tokens) current() string {
@@ -155,7 +177,7 @@ func (t *tokens) fromADC(ctx context.Context) (*oauth2.Token, http.Header, error
 			"Application Default Credentials must be a user's sign-in (authorized_user); service account keys and other kinds are not accepted; "+signIn).
 			With("reason", toolerr.ReasonUnsupportedADCType)
 	}
-	mctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, t.hc), mintTimeout)
+	mctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, t.hc), t.limit)
 	defer cancel()
 	creds, err := google.CredentialsFromJSONWithType(mctx, b, google.AuthorizedUser, adcScope)
 	if err != nil {
@@ -179,7 +201,7 @@ func (t *tokens) impersonated(ctx context.Context) (*oauth2.Token, http.Header, 
 	if err != nil {
 		return nil, header, err
 	}
-	ictx, cancel := context.WithTimeout(ctx, mintTimeout)
+	ictx, cancel := context.WithTimeout(ctx, t.limit)
 	defer cancel()
 	// The account's form was checked with the config; nothing in it can change
 	// the path.

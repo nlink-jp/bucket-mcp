@@ -128,7 +128,7 @@ type Store interface {
 
 - 版の指定が無いときに、`Stat` が返した versionId を `Open` に付けない。付けると、現行の版でも `s3:GetObjectVersion` が要り、`s3:GetObject` だけを持つ主体が読めなくなる（公開バケット 2 つで実測: 付けなければ 200、付けると 403）。読む途中の変更は `IfMatch` で分かる。`Stat` と `Open` の間に同じ中身で上書きされると、応答の `version` は上書きの前のものになるが、中身は同じである
 - `ListObjectVersions` の一覧は、SDK が読んだ結果を使わず、応答の XML を自分で読む。SDK（service/s3 v1.119.0）は、`Version` か `DeleteMarker` の並びが途切れて再び現れるたびに、その種類のそれまでの項目を捨てる（実測: 版・削除マーカー・版の 3 件が 2 件になる）。S3 はこの 2 つを混ぜて返す。`ListObjectsV2` にも同じ弱点があるので、`KeyCount` がキーと共通接頭辞の合計と違えば `upstream_error` にする
-- 復号できないキーが 1 つでもあれば、そのページを `upstream_error` にする。誤ったキーは返さない
+- 復号できないか、UTF-8 でないキーが 1 つでもあれば、そのページを `upstream_error` にする。誤ったキーは返さない
 - 課金を引き受ける指定（`RequestPayer`）は、どの呼び出しにも付けない
 - HeadObject の誤りには本文が無い。400・403・404 のときだけ、同じ対象に `Range: bytes=0-0` の GetObject を 1 回送り、誤りの本文からコードを読む。使うのは、GET が 400・403・404・405 を返したときのコードだけである。それ以外（成功・416・5xx・429・通信の失敗）なら、HEAD のステータスだけで写像する
 - 再試行は SDK の標準の方式で、合わせて 3 回まで。待ちの上限は 5 秒に設定する（SDK の既定は 20 秒）
@@ -163,7 +163,7 @@ type Store interface {
 ### 6.3 通信の時間（両プロバイダ共通）
 
 接続 10 秒、応答のヘッダまで 30 秒（どちらも SDK の既定と違うので明示する）。本文は、60 秒の間 1 バイトも届かなければ切る。全体の上限は置かない（download の時間は大きさで決まる）。
-本文の途中の失敗は再試行しない。
+本文の途中の失敗は再試行しない。誤りの応答の本文にも同じ上限を当てる。そこで切れたとき、GCS と、S3 の `Stat` は、分かっているステータスだけで写像し、S3 のほかの呼び出しは `upstream_error` にする。
 
 プロキシは `HTTPS_PROXY`・`NO_PROXY` に従う（Go と SDK の既定）。社内のプロキシ越しでしか外に出られない環境で要るためである。TLS の検証は変わらない。
 
@@ -228,7 +228,7 @@ annotations は、`download_object` だけ `readOnlyHint: false`・`destructiveH
 
 引数は `uri`（必須）、`work_dir`（必須）、`version`、`filename`、`overwrite`（既定 false）。
 
-1. work_dir を決め、判定する（mcptool/workdir。保護する場所に bucket-mcp の config のディレクトリを加える）
+1. work_dir を決め、判定する（mcptool/workdir）。保護する場所に、使っている config のファイルと、既定の config のディレクトリを加える。`--config` で指した config のディレクトリは、名前が `bucket-mcp` のときだけ加える。download が書くのは `bucket-mcp` という名前のディレクトリの直下だけなので、それ以外の場所にある config には届かない。無条件に加えると、ホームの直下に置いた config が、ホームの下のすべての work_dir を使えなくする
 2. 保存名を決める（§9.1）。名前が使えなければ、ここで断る
 3. 保存先を開き、`overwrite` が偽で同名があれば `file_exists`
 4. `Stat` する。`size` が `download_max_bytes` を超えれば `too_large`（`details.size`・`details.max`）
@@ -332,7 +332,7 @@ UTF-8 の BOM は残す。Shift_JIS や UTF-16 は `not_text` になり、downlo
 |---|---|
 | ctx の取り消し | `cancelled` |
 | 資格情報の取得中（§5.1 の印）の、通信の失敗・5xx・429（絞り込み）・90 秒の打ち切り | `upstream_error` |
-| 資格情報の取得のほかの失敗、`ExpiredToken`・`InvalidToken`・`InvalidAccessKeyId`・`SignatureDoesNotMatch`・`RequestTimeTooSkewed` | `auth_error` |
+| 資格情報の取得のほかの失敗（SDK は SSO のトークンの更新の失敗をすべて期限切れの型で返すので、中の原因が通信の失敗なら上の行にする）、`ExpiredToken`・`InvalidToken`・`InvalidAccessKeyId`・`SignatureDoesNotMatch`・`RequestTimeTooSkewed` | `auth_error` |
 | `Open` の 404・412・416（`read_object`・`download_object` は必ず先に `Stat` する） | `object_changed` |
 | `NoSuchBucket`・`NoSuchKey`・`NoSuchVersion`・404、版を指定した 405 | `not_found` |
 | `InvalidObjectState` | `archived` |
@@ -348,6 +348,7 @@ UTF-8 の BOM は残す。Shift_JIS や UTF-16 は `not_text` になり、downlo
 |---|---|
 | ctx の取り消し | `cancelled` |
 | トークンの取得中の、通信の失敗・5xx・429 | `upstream_error` |
+| トークンの取得の 200 で、中身がトークンでないもの | `upstream_error`（サインインし直しても直らないため。再試行もしない） |
 | トークンの取得のほかの失敗、401 の 2 回目 | `auth_error` |
 | `Open` の 404・412・416 | `object_changed` |
 | 400 で、理由が `required`・`userProjectMissing`・`UserProjectMissing` | `requester_pays`（必須の引数はこちらが必ず送るので、`required` はこれだけを指す） |
@@ -356,7 +357,7 @@ UTF-8 の BOM は残す。Shift_JIS や UTF-16 は `not_text` になり、downlo
 | 429 | `rate_limited` |
 | ほか（JSON でない 404 を含む） | `upstream_error` |
 
-`auth_error` の `details.reason`: `no_credentials`・`profile_invalid`・`expired`・`rejected`・`unsupported_adc_type`・`impersonation_denied`・`impersonation_target_not_found`・`credential_source_failed`。
+`auth_error` の `details.reason`: `no_credentials`・`profile_invalid`・`expired`・`rejected`・`unsupported_adc_type`・`impersonation_denied`・`impersonation_target_not_found`・`credential_source_failed`。`aws login` のセッションが無いか切れているときも `expired` にする。SDK の型が非公開なので、文言の `please reauthenticate` で見分け、試験で固定する。
 文言には直し方（`aws sso login`、`gcloud auth application-default login`、`roles/iam.serviceAccountTokenCreator` の付与）を書き、プロファイル名や SA は書かない。
 
 ## 11. 試験の設計

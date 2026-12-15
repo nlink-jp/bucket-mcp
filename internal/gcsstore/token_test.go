@@ -140,6 +140,45 @@ func TestTheTokenServiceFailing(t *testing.T) {
 			t.Errorf("passes on the issuer's text: %+v", *te)
 		}
 	}
+	// An answer that breaks or stalls is a failed connection; one that came
+	// whole and is no token would be the same when asked again.
+	for _, c := range []struct {
+		name  string
+		write func(w http.ResponseWriter, r *http.Request)
+		retry bool
+		asked int
+	}{
+		{"cut", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, "MARK")
+		}, true, 3},
+		{"stalled", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, "MARK")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done() // until the client gives up
+		}, true, 3},
+		{"not JSON", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>MARK") }, false, 1},
+		{"no token", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{}") }, false, 1},
+	} {
+		asked := make(chan struct{}, 10)
+		issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked <- struct{}{}
+			w.Header().Set("Content-Type", "application/json")
+			c.write(w, r)
+		}))
+		defer issuer.Close()
+		writeADC(t, home, user(issuer.URL, "r"))
+		s := New("", "")
+		s.tokens.backoff, s.tokens.limit = time.Millisecond, 200*time.Millisecond
+		_, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamError || te.Retryable != c.retry || te.Details["stage"] != "credentials" || len(asked) != c.asked {
+			t.Errorf("%s: %+v after %d requests", c.name, te, len(asked))
+		} else if strings.Contains(fmt.Sprintf("%+v", *te), "MARK") {
+			t.Errorf("%s passes on the issuer's text: %+v", c.name, *te)
+		}
+	}
+
 	writeADC(t, home, user("http://127.0.0.1:1/", "r"))
 	s := New("", "")
 	s.tokens.backoff = time.Millisecond
@@ -244,7 +283,7 @@ func TestActingAsAServiceAccount(t *testing.T) {
 }
 
 func TestTokensAreSharedAndRenewed(t *testing.T) {
-	tk := newTokens(nil, "")
+	tk := newTokens(&http.Client{}, "")
 	minted, life := 0, time.Hour // only touched by the one fetch at a time
 	tk.mint = func(context.Context) (*oauth2.Token, http.Header, error) {
 		minted++

@@ -270,6 +270,7 @@ func TestErrorMapping(t *testing.T) {
 	}{
 		{"requester pays, as measured", list, jsonError(400, "required"), toolerr.CodeRequesterPays, false, 1, map[string]any{"upstream_code": "required", "http_status": 400}},
 		{"requester pays, as documented", stat, jsonError(400, "userProjectMissing"), toolerr.CodeRequesterPays, false, 1, nil},
+		{"requester pays, in capitals", stat, jsonError(400, "UserProjectMissing"), toolerr.CodeRequesterPays, false, 1, nil},
 		{"another 400", stat, jsonError(400, "invalid"), toolerr.CodeUpstreamError, false, 1, nil},
 		{"403 list", list, jsonError(403, "forbidden"), toolerr.CodeAccessDenied, false, 1, map[string]any{"required_permission": "storage.objects.list", "request_id": "REQ-1"}},
 		{"403 stat", stat, jsonError(403, "forbidden"), toolerr.CodeAccessDenied, false, 1, map[string]any{"required_permission": "storage.objects.get"}},
@@ -387,5 +388,47 @@ func TestNoRequestNamesAProjectToBill(t *testing.T) {
 		if r.Header.Get("X-Goog-User-Project") != "" || r.URL.Query().Has("userProject") {
 			t.Errorf("%s names a project to bill", r.URL)
 		}
+	}
+}
+
+// A refusal whose body never ends is still a refusal, and still retried.
+func TestARefusalThatStalls(t *testing.T) {
+	stall := make(chan struct{})
+	status, requests := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"error":`)
+		w.(http.Flusher).Flush()
+		<-stall
+	}))
+	defer srv.Close()
+	defer close(stall)
+	for _, c := range []struct {
+		status, requests int
+		code             string
+	}{{401, 2, toolerr.CodeAuthError}, {403, 1, toolerr.CodeAccessDenied}, {503, 3, toolerr.CodeUpstreamError}} {
+		s, _ := newFake(t, answer{status: 200})
+		s.base, s.idle = srv.URL, 50*time.Millisecond
+		status, requests = c.status, 0
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := s.List(cctx, store.ListQuery{Bucket: "bkt", Max: 1})
+		cancel()
+		if code(err) != c.code || requests != c.requests {
+			t.Errorf("%d: %v after %d requests, want %s after %d", c.status, err, requests, c.code, c.requests)
+		}
+	}
+}
+
+func TestTheWaitBetweenTries(t *testing.T) {
+	after := func(v string) http.Header { return http.Header{"Retry-After": {v}} }
+	if d, ok := pause(time.Millisecond, 1, after("7")); !ok || d != 7*time.Second {
+		t.Errorf("Retry-After 7: %v, %v", d, ok)
+	}
+	if _, ok := pause(time.Millisecond, 1, after("11")); ok {
+		t.Error("Retry-After 11 is waited for")
+	}
+	if d, ok := pause(time.Second, 2, nil); !ok || d < time.Second || d > 3*time.Second {
+		t.Errorf("the second wait: %v, %v", d, ok)
 	}
 }

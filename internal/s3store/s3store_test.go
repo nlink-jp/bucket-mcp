@@ -436,6 +436,8 @@ func TestErrorMapping(t *testing.T) {
 		details   map[string]any
 	}{
 		{"expired token", list, []answer{xmlError(400, "ExpiredToken")}, toolerr.CodeAuthError, false, 3, map[string]any{"reason": "expired", "upstream_code": "ExpiredToken"}},
+		{"invalid token", list, []answer{xmlError(400, "InvalidToken")}, toolerr.CodeAuthError, false, 3, map[string]any{"reason": "rejected"}},
+		{"a wrong clock", list, []answer{xmlError(403, "RequestTimeTooSkewed")}, toolerr.CodeAuthError, false, -1, map[string]any{"reason": "rejected"}},
 		{"unknown key id", list, []answer{xmlError(403, "InvalidAccessKeyId")}, toolerr.CodeAuthError, false, 1, map[string]any{"reason": "rejected"}},
 		{"bad signature", list, []answer{xmlError(403, "SignatureDoesNotMatch")}, toolerr.CodeAuthError, false, 1, nil},
 		{"404 while reading", open, []answer{xmlError(404, "NoSuchKey")}, toolerr.CodeObjectChanged, true, 1, nil},
@@ -598,5 +600,52 @@ func TestNoRequestAcceptsCharges(t *testing.T) {
 		if r.Header.Get("X-Amz-Request-Payer") != "" {
 			t.Errorf("%s %s accepts charges", r.Method, r.URL)
 		}
+	}
+}
+
+// A refusal whose body never ends does not hold the call: after a HEAD the
+// status is known, and a content request can be tried again.
+func TestARefusalThatStalls(t *testing.T) {
+	stall := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Amz-Bucket-Region", "us-east-1")
+		if r.Method == http.MethodHead && strings.Count(r.URL.Path, "/") == 1 {
+			return
+		}
+		w.WriteHeader(403)
+		if r.Method == http.MethodHead {
+			return
+		}
+		_, _ = io.WriteString(w, "<Error>")
+		w.(http.Flusher).Flush()
+		<-stall
+	}))
+	defer srv.Close()
+	defer close(stall)
+	s, _ := newFake(t, answer{status: 200})
+	load := s.load
+	s.load = func(ctx context.Context) (aws.Config, error) {
+		cfg, err := load(ctx)
+		cfg.BaseEndpoint = &srv.URL
+		return cfg, err
+	}
+	s.idle = 50 * time.Millisecond
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := s.Stat(cctx, store.Ref{Bucket: "bkt", Key: "k"}); code(err) != toolerr.CodeAccessDenied {
+		t.Errorf("Stat: %v", err)
+	}
+	_, err := s.Open(cctx, store.Ref{Bucket: "bkt", Key: "k"}, store.Pin{ETag: "e"}, nil)
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamError || !te.Retryable {
+		t.Errorf("Open: %v", err)
+	}
+}
+
+// A key that is not UTF-8 would name another object once it is JSON.
+func TestAKeyThatIsNotUTF8FailsThePage(t *testing.T) {
+	s, _ := newFake(t, answer{status: 200, body: `<ListBucketResult><Name>bkt</Name><Contents><Key>a%FFb</Key><Size>1</Size></Contents></ListBucketResult>`})
+	if p, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); code(err) != toolerr.CodeUpstreamError {
+		t.Errorf("%q, %v", p.Entries, err)
 	}
 }

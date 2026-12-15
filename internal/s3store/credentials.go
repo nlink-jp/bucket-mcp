@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -107,9 +108,13 @@ func stage(msg string) *mcptool.Error {
 }
 
 const (
-	signIn       = "the operator signs in again, for example with: aws sso login"
+	signIn       = "the operator signs in again, with aws sso login or aws login, and --profile with the profile that signs in"
+	inConfig     = " --profile <the profile in the config>"
+	loginEnded   = "please reauthenticate"                         // what the SDK ends with when a session of aws login is gone; its type is not exported
 	imdsDisabled = "access disabled to EC2 IMDS via client option" // the end of the SDK's chain
 )
+
+const unreachable = "the connection to the AWS authentication service failed"
 
 // expiredCodes are SSO's, SSO OIDC's and STS's words for a session that ended.
 var expiredCodes = map[string]bool{
@@ -125,7 +130,7 @@ func auth(reason, msg string) *mcptool.Error {
 }
 
 func profileInvalid() *mcptool.Error {
-	return auth(toolerr.ReasonProfileInvalid, "the AWS profile in the config cannot be used: it does not exist, or is incomplete, or names a file that is missing; the operator can check it with: aws configure list")
+	return auth(toolerr.ReasonProfileInvalid, "the AWS profile in the config cannot be used: it does not exist, or is incomplete, or names a file that is missing; the operator can check it with: aws configure list"+inConfig)
 }
 
 // judge maps a failure to get credentials. The SDK's text stays here: it can
@@ -140,28 +145,37 @@ func judge(err error) *mcptool.Error {
 		empty   *credentials.StaticCredentialsEmptyError
 	)
 	switch {
+	case errors.As(err, &old) && isTransport(old.Err):
+		// The SDK calls every failure to renew an SSO token an expiry.
+		return stage(unreachable)
 	case up.Status == http.StatusTooManyRequests || up.Status >= 500 || throttleCodes[up.Code]:
 		return mcptool.NewError(toolerr.CodeUpstreamError, "the AWS authentication service is failing").WithDetails(details).With("stage", "credentials").AsRetryable()
 	case errors.As(err, &invalid) || errors.As(err, &old) || expiredCodes[up.Code]:
 		return mcptool.NewError(toolerr.CodeAuthError, "the AWS sign-in has expired or was never done; "+signIn).WithDetails(details).With("reason", toolerr.ReasonExpired)
 	case errors.As(err, &process):
 		return auth(toolerr.ReasonSourceFailed, "the profile's credential_process failed; the operator can run it by hand. It cannot ask anything on the terminal here")
+	case strings.Contains(err.Error(), loginEnded):
+		return mcptool.NewError(toolerr.CodeAuthError, "the AWS sign-in has expired or was never done; "+signIn).WithDetails(details).With("reason", toolerr.ReasonExpired)
 	case errors.As(err, &empty) || strings.Contains(err.Error(), imdsDisabled):
 		return auth(toolerr.ReasonNoCredentials, "the AWS profile has no credentials; "+signIn)
 	case up.Status > 0 || up.Code != "":
-		return mcptool.NewError(toolerr.CodeAuthError, "AWS rejected the profile's sign-in or role; "+signIn).WithDetails(details).With("reason", toolerr.ReasonRejected)
+		return mcptool.NewError(toolerr.CodeAuthError, "AWS rejected the profile's sign-in or role; for a role, the operator checks that its trust policy allows the principal of source_profile; otherwise "+signIn).WithDetails(details).With("reason", toolerr.ReasonRejected)
 	case isTransport(err):
-		return stage("the connection to the AWS authentication service failed")
+		return stage(unreachable)
 	}
-	return auth(toolerr.ReasonSourceFailed, "the AWS profile's credentials could not be read; the operator can check them with: aws sts get-caller-identity")
+	return auth(toolerr.ReasonSourceFailed, "the AWS profile's credentials could not be read; the operator can check them with: aws sts get-caller-identity"+inConfig)
 }
 
 func isTransport(err error) bool {
 	var (
+		file *fs.PathError // holds a number of the system that passes for a net.Error
 		send *smithyhttp.RequestSendError
 		ue   *url.Error
 		ne   net.Error
 	)
+	if errors.As(err, &file) {
+		return false
+	}
 	return errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &send) || errors.As(err, &ue) || errors.As(err, &ne)
 }
 

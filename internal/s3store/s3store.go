@@ -13,10 +13,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/bucket-mcp/internal/store"
 	"github.com/nlink-jp/bucket-mcp/internal/toolerr"
@@ -277,7 +279,7 @@ func (s *Store) List(ctx context.Context, q store.ListQuery) (store.Page, error)
 // decoded fails the page: a wrong key would name another object.
 func decode(s *string) (string, error) {
 	out, err := url.QueryUnescape(aws.ToString(s))
-	if err != nil {
+	if err != nil || !utf8.ValidString(out) {
 		return "", unexpected("S3 answered with a key that cannot be decoded")
 	}
 	return out, nil
@@ -305,7 +307,7 @@ func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
 	if err := s.inBucket(ctx, r.Bucket, op{permission: readPermission(r.Version), version: r.Version != ""}, func(c *s3.Client) (err error) {
 		out, err = c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: &r.Bucket, Key: &r.Key, VersionId: version(r.Version)})
 		if err != nil {
-			return explain(ctx, c, r, err)
+			return s.explain(ctx, c, r, err)
 		}
 		return nil
 	}); err != nil {
@@ -332,17 +334,23 @@ func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
 // explain finds the code behind a HEAD that failed, which has no body, by
 // asking for the first byte once. Its answer is used only when it is the same
 // kind of refusal.
-func explain(ctx context.Context, c *s3.Client, r store.Ref, head error) error {
+func (s *Store) explain(ctx context.Context, c *s3.Client, r store.Ref, head error) error {
 	up, _ := upstreamOf(head)
 	switch up.Status {
 	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound:
 	default:
 		return head
 	}
-	out, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: &r.Bucket, Key: &r.Key, VersionId: version(r.Version), Range: aws.String("bytes=0-0")},
-		func(o *s3.Options) { o.RetryMaxAttempts = 1 })
+	rctx, cancel := store.IdleContext(ctx)
+	defer cancel(nil)
+	out, err := c.GetObject(rctx, &s3.GetObjectInput{Bucket: &r.Bucket, Key: &r.Key, VersionId: version(r.Version), Range: aws.String("bytes=0-0")},
+		func(o *s3.Options) { o.RetryMaxAttempts = 1 }, s.refusals(ctx, cancel))
 	if err == nil {
 		_ = out.Body.Close()
+		return head
+	}
+	var broken *mcptool.Error
+	if errors.As(err, &broken) { // the answer began, and its body did not arrive
 		return head
 	}
 	switch up, _ := upstreamOf(err); up.Status {
@@ -378,8 +386,8 @@ func (s *Store) Open(ctx context.Context, r store.Ref, p store.Pin, rng *store.R
 	rctx, cancel := store.IdleContext(ctx)
 	var out *s3.GetObjectOutput
 	o := op{permission: readPermission(p.Version), version: r.Version != "", open: true}
-	if err := s.inBucket(rctx, r.Bucket, o, func(c *s3.Client) (err error) {
-		out, err = c.GetObject(rctx, in, func(o *s3.Options) { o.ResponseChecksumValidation = validation })
+	if err := s.inBucket(ctx, r.Bucket, o, func(c *s3.Client) (err error) {
+		out, err = c.GetObject(rctx, in, func(o *s3.Options) { o.ResponseChecksumValidation = validation }, s.refusals(ctx, cancel))
 		return err
 	}); err != nil {
 		cancel(nil)

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nlink-jp/mcptool"
 	"github.com/nlink-jp/mcptool/serve"
@@ -14,6 +15,7 @@ import (
 	"github.com/nlink-jp/bucket-mcp/internal/gcsstore"
 	"github.com/nlink-jp/bucket-mcp/internal/objuri"
 	"github.com/nlink-jp/bucket-mcp/internal/s3store"
+	"github.com/nlink-jp/bucket-mcp/internal/save"
 	"github.com/nlink-jp/bucket-mcp/internal/tools"
 )
 
@@ -67,12 +69,28 @@ func newServer(cfg *config.Config, logger *slog.Logger) (*mcptool.Server, error)
 	if err != nil {
 		return nil, err
 	}
-	own := []string{cfg.Path}
-	if p, err := config.DefaultPath(); err == nil {
-		own = append(own, filepath.Dir(p))
-	}
-	if err := tools.Register(srv, stores, cfg.Limits, own); err != nil {
+	if err := tools.Register(srv, stores, cfg.Limits, ownPlaces(cfg.Path)); err != nil {
 		return nil, err
 	}
 	return srv, nil
+}
+
+// ownPlaces are what no download may reach: the config in use and the default
+// config directory. The directory of a config named with --config can hold
+// those of other instances; a download lands there only when that directory is
+// itself called bucket-mcp, so only then is all of it out of reach. Otherwise
+// a config in the home directory would close every work directory below it.
+func ownPlaces(configPath string) []string {
+	own := []string{configPath}
+	if p, err := config.DefaultPath(); err == nil {
+		own = append(own, filepath.Dir(p))
+	}
+	dir := filepath.Dir(configPath)
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	if strings.EqualFold(filepath.Base(dir), save.Subdir) {
+		own = append(own, dir)
+	}
+	return own
 }
