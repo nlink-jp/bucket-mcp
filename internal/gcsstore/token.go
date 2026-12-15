@@ -35,7 +35,7 @@ const (
 type tokens struct {
 	hc      *http.Client
 	backoff time.Duration
-	mint    func(ctx context.Context) (*oauth2.Token, error)
+	mint    func(ctx context.Context) (*oauth2.Token, http.Header, error) // the header of a failed answer
 
 	minting chan struct{} // holds one while a token is being fetched
 	mu      sync.Mutex
@@ -72,27 +72,26 @@ func (t *tokens) get(ctx context.Context) (string, error) {
 	if tok := t.current(); tok != "" {
 		return tok, nil
 	}
-	var last error
-	for try := range attempts {
-		if try > 0 {
-			if err := sleep(ctx, t.backoff<<(try-1)); err != nil {
-				return "", err
-			}
-		}
-		tok, err := t.mint(ctx)
+	for try := 1; ; try++ {
+		tok, header, err := t.mint(ctx)
 		if err == nil {
 			t.mu.Lock()
 			t.cur = tok
 			t.mu.Unlock()
 			return tok.AccessToken, nil
 		}
-		last = err
 		var te *mcptool.Error
-		if !errors.As(err, &te) || !te.Retryable {
-			break
+		if !errors.As(err, &te) || !te.Retryable || try == attempts {
+			return "", err
+		}
+		wait, ok := pause(t.backoff, try, header)
+		if !ok {
+			return "", err
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return "", err
 		}
 	}
-	return "", last
 }
 
 // drop forgets token if it is still the current one.
@@ -121,29 +120,29 @@ func adcPath() (string, error) {
 	return filepath.Join(home, ".config", "gcloud", "application_default_credentials.json"), nil
 }
 
-func (t *tokens) fromADC(ctx context.Context) (*oauth2.Token, error) {
-	none := func(msg string) error {
-		return mcptool.NewError(toolerr.CodeAuthError, msg+"; "+signIn).With("reason", toolerr.ReasonNoCredentials)
+func (t *tokens) fromADC(ctx context.Context) (*oauth2.Token, http.Header, error) {
+	none := func(msg string) (*oauth2.Token, http.Header, error) {
+		return nil, nil, mcptool.NewError(toolerr.CodeAuthError, msg+"; "+signIn).With("reason", toolerr.ReasonNoCredentials)
 	}
 	path, err := adcPath()
 	if err != nil {
-		return nil, none("the place of Application Default Credentials is unknown")
+		return none("the place of Application Default Credentials is unknown")
 	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, none("there are no Application Default Credentials")
+		return none("there are no Application Default Credentials")
 	}
 	if err != nil {
-		return nil, none("the Application Default Credentials file cannot be read")
+		return none("the Application Default Credentials file cannot be read")
 	}
 	var kind struct {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(b, &kind) != nil {
-		return nil, none("the Application Default Credentials file is not valid JSON")
+		return none("the Application Default Credentials file is not valid JSON")
 	}
 	if kind.Type != string(google.AuthorizedUser) {
-		return nil, mcptool.NewError(toolerr.CodeAuthError,
+		return nil, nil, mcptool.NewError(toolerr.CodeAuthError,
 			"Application Default Credentials must be a user's sign-in (authorized_user); service account keys and other kinds are not accepted; "+signIn).
 			With("reason", toolerr.ReasonUnsupportedADCType)
 	}
@@ -151,13 +150,17 @@ func (t *tokens) fromADC(ctx context.Context) (*oauth2.Token, error) {
 	defer cancel()
 	creds, err := google.CredentialsFromJSONWithType(mctx, b, google.AuthorizedUser, adcScope)
 	if err != nil {
-		return nil, none("the Application Default Credentials file is not usable")
+		return none("the Application Default Credentials file is not usable")
 	}
 	tok, err := creds.TokenSource.Token()
 	if err != nil {
-		return nil, mintFailure(ctx, err)
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) && re.Response != nil {
+			return nil, re.Response.Header, mintFailure(ctx, err)
+		}
+		return nil, nil, mintFailure(ctx, err)
 	}
-	return tok, nil
+	return tok, nil, nil
 }
 
 // mintFailure maps a token endpoint's failure. What the library says is not

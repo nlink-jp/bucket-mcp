@@ -54,9 +54,9 @@ func newFake(t *testing.T, script ...answer) (*Store, *fake) {
 	s := New("proj")
 	s.base, s.backoff, s.tokens.backoff = srv.URL+"/storage/v1", time.Millisecond, time.Millisecond
 	minted := 0
-	s.tokens.mint = func(context.Context) (*oauth2.Token, error) {
+	s.tokens.mint = func(context.Context) (*oauth2.Token, http.Header, error) {
 		minted++
-		return &oauth2.Token{AccessToken: fmt.Sprintf("tok%d", minted), Expiry: time.Now().Add(time.Hour)}, nil
+		return &oauth2.Token{AccessToken: fmt.Sprintf("tok%d", minted), Expiry: time.Now().Add(time.Hour)}, nil, nil
 	}
 	return s, f
 }
@@ -83,7 +83,7 @@ func code(err error) string {
 var ctx = context.Background()
 
 func TestList(t *testing.T) {
-	s, f := newFake(t, answer{status: 200, body: `{"nextPageToken":"NEXT","prefixes":["logs/2026/"],"items":[
+	s, f := newFake(t, answer{status: 200, body: `{"kind":"storage#objects","nextPageToken":"NEXT","prefixes":["logs/2026/"],"items":[
 		{"name":"logs/a b","size":"12","updated":"2026-01-02T03:04:05.678Z","etag":"CJ=","generation":"17","storageClass":"STANDARD"},
 		{"name":"logs/empty","size":"0","generation":"18"}]}`})
 	p, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Prefix: "logs/", Delimiter: "/", Token: "TOK", Max: 7})
@@ -115,7 +115,7 @@ func TestList(t *testing.T) {
 }
 
 func TestListBuckets(t *testing.T) {
-	s, f := newFake(t, answer{status: 200, body: `{"nextPageToken":"N","unreachable":["projects/_/buckets/far-away"],
+	s, f := newFake(t, answer{status: 200, body: `{"kind":"storage#buckets","nextPageToken":"N","unreachable":["projects/_/buckets/far-away"],
 		"items":[{"name":"bkt","timeCreated":"2026-01-02T03:04:05Z","location":"ASIA","storageClass":"NEARLINE"}]}`})
 	p, err := s.ListBuckets(ctx, "", 5)
 	if err != nil || p.Next != "N" || len(p.Unreachable) != 1 || p.Unreachable[0] != "far-away" ||
@@ -130,6 +130,17 @@ func TestListBuckets(t *testing.T) {
 	_, err = s.ListBuckets(ctx, "", 5)
 	if code(err) != toolerr.CodeProviderNotConfigured || len(f.requests) != 1 {
 		t.Errorf("without a project: %v after %d requests", err, len(f.requests))
+	}
+}
+
+// An answer without the list's kind is not an empty list.
+func TestAnAnswerThatIsNotAListIsNotAnEmptyOne(t *testing.T) {
+	s, _ := newFake(t, answer{status: 200, body: `{}`})
+	if _, err := s.ListBuckets(ctx, "", 1); code(err) != toolerr.CodeUpstreamError {
+		t.Errorf("buckets: %v", err)
+	}
+	if _, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); code(err) != toolerr.CodeUpstreamError {
+		t.Errorf("objects: %v", err)
 	}
 }
 
@@ -235,6 +246,7 @@ func TestErrorMapping(t *testing.T) {
 		{"another 400", stat, jsonError(400, "invalid"), toolerr.CodeUpstreamError, false, 1, nil},
 		{"403 list", list, jsonError(403, "forbidden"), toolerr.CodeAccessDenied, false, 1, map[string]any{"required_permission": "storage.objects.list", "request_id": "REQ-1"}},
 		{"403 stat", stat, jsonError(403, "forbidden"), toolerr.CodeAccessDenied, false, 1, map[string]any{"required_permission": "storage.objects.get"}},
+		{"404 list buckets", func(s *Store) error { _, err := s.ListBuckets(ctx, "", 1); return err }, jsonError(404, "notFound"), toolerr.CodeNotFound, false, 1, map[string]any{"what": "unknown"}},
 		{"404 list", list, jsonError(404, "notFound"), toolerr.CodeNotFound, false, 1, map[string]any{"what": "bucket"}},
 		{"404 stat", stat, jsonError(404, "notFound"), toolerr.CodeNotFound, false, 1, map[string]any{"what": "unknown"}},
 		{"404 that is not JSON", stat, htmlError(404), toolerr.CodeUpstreamError, false, 1, nil},
@@ -267,7 +279,7 @@ func TestErrorMapping(t *testing.T) {
 }
 
 func TestRecovery(t *testing.T) {
-	ok := answer{status: 200, body: `{}`}
+	ok := answer{status: 200, body: `{"kind":"storage#objects"}`}
 	const replaced = "a rejected token is replaced once"
 	for _, c := range []struct {
 		name     string

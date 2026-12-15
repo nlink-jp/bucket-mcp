@@ -71,12 +71,13 @@ func (s *Store) ListBuckets(ctx context.Context, token string, max int) (store.B
 	}
 	q := url.Values{
 		"project": {s.project}, "maxResults": {strconv.Itoa(max)}, "returnPartialSuccess": {"true"},
-		"fields": {"nextPageToken,unreachable,items(name,timeCreated,location,storageClass)"},
+		"fields": {"kind,nextPageToken,unreachable,items(name,timeCreated,location,storageClass)"},
 	}
 	if token != "" {
 		q.Set("pageToken", token)
 	}
 	var out struct {
+		Kind          string   `json:"kind"`
 		NextPageToken string   `json:"nextPageToken"`
 		Unreachable   []string `json:"unreachable"`
 		Items         []struct {
@@ -86,8 +87,11 @@ func (s *Store) ListBuckets(ctx context.Context, token string, max int) (store.B
 			StorageClass string    `json:"storageClass"`
 		} `json:"items"`
 	}
-	if err := s.getJSON(ctx, "/b", q, op{permission: "storage.buckets.list", what: "project"}, &out); err != nil {
+	if err := s.getJSON(ctx, "/b", q, op{permission: "storage.buckets.list", what: "unknown", missing: "there is no such project; check [gcp] project in the config"}, &out); err != nil {
 		return store.BucketPage{}, err
+	}
+	if out.Kind != "storage#buckets" {
+		return store.BucketPage{}, unexpected("GCS answered with something that is not a list")
 	}
 	page := store.BucketPage{Next: out.NextPageToken}
 	for _, b := range out.Items {
@@ -126,7 +130,7 @@ func (o object) size() (int64, error) {
 func (s *Store) List(ctx context.Context, lq store.ListQuery) (store.Page, error) {
 	q := url.Values{
 		"maxResults": {strconv.Itoa(lq.Max)},
-		"fields":     {"nextPageToken,prefixes,items(name,size,updated,etag,generation,storageClass)"},
+		"fields":     {"kind,nextPageToken,prefixes,items(name,size,updated,etag,generation,storageClass)"},
 	}
 	for k, v := range map[string]string{"prefix": lq.Prefix, "delimiter": lq.Delimiter, "pageToken": lq.Token} {
 		if v != "" {
@@ -134,12 +138,16 @@ func (s *Store) List(ctx context.Context, lq store.ListQuery) (store.Page, error
 		}
 	}
 	var out struct {
+		Kind          string   `json:"kind"`
 		NextPageToken string   `json:"nextPageToken"`
 		Prefixes      []string `json:"prefixes"`
 		Items         []object `json:"items"`
 	}
 	if err := s.getJSON(ctx, "/b/"+url.PathEscape(lq.Bucket)+"/o", q, op{permission: "storage.objects.list", what: "bucket"}, &out); err != nil {
 		return store.Page{}, err
+	}
+	if out.Kind != "storage#objects" {
+		return store.Page{}, unexpected("GCS answered with something that is not a list")
 	}
 	page := store.Page{Prefixes: out.Prefixes, Next: out.NextPageToken}
 	for _, o := range out.Items {
@@ -224,6 +232,7 @@ func (s *Store) Open(ctx context.Context, r store.Ref, p store.Pin, rng *store.R
 type op struct {
 	permission string
 	what       string // details.what when GCS answers notFound
+	missing    string // the message then, when what does not say it
 	open       bool   // a content request, which always follows a Stat
 }
 
@@ -266,7 +275,7 @@ func (s *Store) do(ctx, rctx context.Context, path string, q url.Values, h http.
 			req.Header[k] = v
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
-		wait := s.wait(try + 1)
+		var header http.Header
 		resp, err := s.hc.Do(req)
 		switch {
 		case err != nil:
@@ -292,14 +301,13 @@ func (s *Store) do(ctx, rctx context.Context, path string, q url.Values, h http.
 			if !retryable(resp.StatusCode) || last.Code == toolerr.CodeCancelled {
 				return nil, last
 			}
-			if after, ok := retryAfter(resp.Header); ok {
-				if after > maxRetryAfter {
-					return nil, last
-				}
-				wait = max(wait, after)
-			}
+			header = resp.Header
 		}
 		if try+1 < attempts {
+			wait, ok := pause(s.backoff, try+1, header)
+			if !ok {
+				return nil, last
+			}
 			if err := sleep(ctx, wait); err != nil {
 				return nil, err
 			}
@@ -308,10 +316,19 @@ func (s *Store) do(ctx, rctx context.Context, path string, q url.Values, h http.
 	return nil, last
 }
 
-// wait is the pause before attempt n+1: doubling, with ±50% of jitter.
-func (s *Store) wait(n int) time.Duration {
-	d := s.backoff << (n - 1)
-	return d/2 + time.Duration(rand.Int64N(int64(d)+1))
+// pause is the wait after failed attempt n: doubling from first, with ±50% of
+// jitter, and no shorter than the answer's Retry-After. It reports false when
+// that is longer than this server waits.
+func pause(first time.Duration, n int, h http.Header) (time.Duration, bool) {
+	d := first << (n - 1)
+	d = d/2 + time.Duration(rand.Int64N(int64(d)+1))
+	if after, ok := retryAfter(h); ok {
+		if after > maxRetryAfter {
+			return 0, false
+		}
+		d = max(d, after)
+	}
+	return d, true
 }
 
 func retryable(status int) bool {

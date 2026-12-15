@@ -61,7 +61,7 @@ func TestThePrincipalIsTheADCFiles(t *testing.T) {
 	sent := make(chan http.Header, 10)
 	gcs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent <- r.Header
-		_, _ = io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{"kind":"storage#objects"}`)
 	}))
 	defer gcs.Close()
 	s := New("")
@@ -153,10 +153,10 @@ func TestTheTokenServiceFailing(t *testing.T) {
 func TestTokensAreSharedAndRenewed(t *testing.T) {
 	tk := newTokens(nil)
 	minted, life := 0, time.Hour // only touched by the one fetch at a time
-	tk.mint = func(context.Context) (*oauth2.Token, error) {
+	tk.mint = func(context.Context) (*oauth2.Token, http.Header, error) {
 		minted++
 		time.Sleep(10 * time.Millisecond)
-		return &oauth2.Token{AccessToken: fmt.Sprint("t", minted), Expiry: time.Now().Add(life)}, nil
+		return &oauth2.Token{AccessToken: fmt.Sprint("t", minted), Expiry: time.Now().Add(life)}, nil, nil
 	}
 	var wg sync.WaitGroup
 	for range 8 {
@@ -180,11 +180,21 @@ func TestTokensAreSharedAndRenewed(t *testing.T) {
 		t.Errorf("a token about to expire was used again: %q", tok)
 	}
 
+	// A token service that asks for a long wait is not asked again.
+	tk.drop("t3")
+	asked := 0
+	tk.mint = func(context.Context) (*oauth2.Token, http.Header, error) {
+		asked++
+		return nil, http.Header{"Retry-After": {"60"}}, mcptool.NewError(toolerr.CodeUpstreamError, "x").AsRetryable()
+	}
+	if _, err := tk.get(ctx); code(err) != toolerr.CodeUpstreamError || asked != 1 {
+		t.Errorf("%v after %d requests", err, asked)
+	}
+
 	// A call that is cancelled while another fetches does not wait.
 	tk.minting <- struct{}{}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	tk.drop("t3")
 	if _, err := tk.get(cctx); code(err) != toolerr.CodeCancelled {
 		t.Errorf("%v", err)
 	}

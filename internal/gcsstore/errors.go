@@ -47,7 +47,7 @@ func refusal(ctx context.Context, resp *http.Response, o op) *mcptool.Error {
 	case status == http.StatusForbidden:
 		return fail(toolerr.CodeAccessDenied, "the credentials may not do this; they need "+o.permission).With("required_permission", o.permission)
 	case status == http.StatusNotFound && reason == "notFound":
-		return fail(toolerr.CodeNotFound, notFound(o.what)).With("what", o.what)
+		return fail(toolerr.CodeNotFound, o.notFound()).With("what", o.what)
 	case status == http.StatusTooManyRequests:
 		return fail(toolerr.CodeRateLimited, "GCS is limiting requests, also after retries; wait before trying again").AsRetryable()
 	}
@@ -58,12 +58,12 @@ func refusal(ctx context.Context, resp *http.Response, o op) *mcptool.Error {
 	return e
 }
 
-func notFound(what string) string {
-	switch what {
-	case "bucket":
+func (o op) notFound() string {
+	switch {
+	case o.missing != "":
+		return o.missing
+	case o.what == "bucket":
 		return "there is no such bucket"
-	case "project":
-		return "there is no such project; check [gcp] project in the config"
 	}
 	return "there is no such object, version or bucket; GCS does not say which"
 }
