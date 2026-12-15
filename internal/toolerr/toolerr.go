@@ -1,0 +1,64 @@
+// Package toolerr holds the stable codes of bucket-mcp's tool errors and their
+// list (Codes). The error type is mcptool's; retryable is written only when
+// true. Messages are always our own: text from upstream, the SDK or an
+// authentication server never reaches a result or a log (design §10).
+package toolerr
+
+import "github.com/nlink-jp/mcptool"
+
+const (
+	CodeInvalidArguments      = mcptool.CodeInvalidArguments
+	CodeMissingArgument       = mcptool.CodeMissingArgument
+	CodeInternalError         = mcptool.CodeInternal
+	CodeProviderNotConfigured = "provider_not_configured"
+	CodeNotFound              = "not_found"
+	CodeAccessDenied          = "access_denied"
+	CodeAuthError             = "auth_error"
+	CodeRequesterPays         = "requester_pays"
+	CodeArchived              = "archived"
+	CodeCompressed            = "compressed"
+	CodeNotText               = "not_text"
+	CodeObjectChanged         = "object_changed"
+	CodeIntegrityFailed       = "integrity_failed"
+	CodeRateLimited           = "rate_limited"
+	CodeUpstreamError         = "upstream_error"
+	CodeCancelled             = "cancelled"
+)
+
+// The values of details.reason on an auth_error (design §10).
+const (
+	ReasonNoCredentials      = "no_credentials"
+	ReasonProfileInvalid     = "profile_invalid"
+	ReasonExpired            = "expired"
+	ReasonRejected           = "rejected"
+	ReasonUnsupportedADCType = "unsupported_adc_type"
+	ReasonSourceFailed       = "credential_source_failed"
+)
+
+// CodeDoc documents one code for operators and agents.
+type CodeDoc struct {
+	Code      string
+	Cause     string
+	Recovery  string
+	Retryable string
+}
+
+// Codes is the documented list, in the order get_usage prints it.
+var Codes = []CodeDoc{
+	{CodeInvalidArguments, "an unknown argument, a wrong type or a value out of range; details.argument names it", "fix the call", "no"},
+	{CodeMissingArgument, "a required argument was left out or null; details.argument names it", "give it", "no"},
+	{CodeProviderNotConfigured, "the config has no section for this provider, or lacks the key in details.key", "use the configured provider, or ask the operator", "no"},
+	{CodeNotFound, "no such bucket, object or version; details.what says which, or unknown when the provider does not say", "check the name with list_buckets or list_objects", "no"},
+	{CodeAccessDenied, "the credentials lack the permission in details.required_permission. On S3 it can also mean the object does not exist (without list permission), a Requester Pays bucket, or a missing KMS permission", "check the name, then tell the operator the permission", "no"},
+	{CodeAuthError, "the credentials are missing, expired or rejected; details.reason says which", "the operator signs in again, as the message says", "no"},
+	{CodeRequesterPays, "the bucket charges the requester; this server never accepts charges", "read it another way", "no"},
+	{CodeArchived, "the object is in an archive storage class and has not been restored", "ask the operator to restore it", "no"},
+	{CodeCompressed, "read_object does not decompress", "fetch the object another way and decompress it locally", "no"},
+	{CodeNotText, "the content is not UTF-8 text", "fetch the object another way", "no"},
+	{CodeObjectChanged, "the object changed while it was being read", "start again from offset 0", "yes"},
+	{CodeIntegrityFailed, "the size or checksum of what arrived does not match", "try again", "yes"},
+	{CodeRateLimited, "the provider is limiting requests; the server already retried", "wait, then try again", "yes"},
+	{CodeUpstreamError, "another provider or network failure; details.http_status and details.upstream_code when known", "try again if retryable is true, otherwise report it", "when retryable is true"},
+	{CodeCancelled, "the call was cancelled", "call again if that was not intended", "no"},
+	{CodeInternalError, "the server failed in a way nothing classified", "report it", "no"},
+}
