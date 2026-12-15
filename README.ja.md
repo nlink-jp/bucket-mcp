@@ -4,8 +4,6 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 クラウドの資格情報ファイルを閉じたまま、オブジェクトの一覧と読み取りをできるようにする。
 資格情報を開くのは、サンドボックスの外で動くこのサーバだけである。
 
-**開発中。** まだリリースは無い。要件と設計は [docs/ja](docs/ja/bucket-mcp-rfp.ja.md) にある。
-
 [English](README.md)
 
 ## ツール
@@ -20,37 +18,200 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 | `download_object` | 1 オブジェクトを、そのまま `<work_dir>/bucket-mcp/` に保存する |
 | `get_usage` | 使い方の全体とエラーの表 |
 
-`stat_object`・`read_object`・`download_object` には `version` を渡せる。
+オブジェクトは `s3://bucket/key` と `gs://bucket/key` で指す。キーはエスケープせず、
+書いたとおりに扱う。`stat_object`・`read_object`・`download_object` には `version` を渡せる。
 `read_object` は圧縮されたオブジェクトとバイナリを断るので、それらは download する。
+S3 のアーカイブ層のオブジェクトは、先に復元が要る（このサーバは復元しない）。
 読む側に課金されるもの（Requester Pays）は断る。
 
-download が既存のファイルを置き換えるのは `overwrite` を渡したときだけである。ファイルが
-目的の名前で現れるのは、最後まで届き、大きさとチェックサムが合ったときに限る。途中でサーバが
-強制終了されると、`.bucket-mcp-*.part` か空のファイルが残ることがある。後から自動では消さない。
+書き込み・削除・署名付き URL を作るツールは無い。読んでよいバケットの一覧も持たない。
+何を読めるかは、設定した主体の権限で決まる。
+
+## インストール
+
+```bash
+brew install nlink-jp/tap/bucket-mcp
+```
+
+またはリリースのページから、環境に合うアーカイブを取って展開する。ソースからは
+`make build`（→ `dist/bucket-mcp`）。
+
+実行ファイルは、エージェントのサンドボックスが書き込めない場所に置く。理由は
+[サンドボックスから書き込ませないもの](#サンドボックスから書き込ませないもの)にある。
 
 ## 設定
 
 [config.example.toml](config.example.toml) を `~/.config/bucket-mcp/config.toml` に写す。
 書くのは AWS のプロファイル名と Google Cloud のプロジェクト（どちらか一方でもよい）で、
-資格情報は書かない。サインインは普段どおり `aws sso login` と
-`gcloud auth application-default login` で行う。環境変数の `AWS_*` と
-`GOOGLE_APPLICATION_CREDENTIALS` は使わない。
+資格情報は書かない。
 
-`impersonate_service_account` を書くと、Google Cloud では利用者本人でなく、そのサービス
-アカウントとして動く。利用者には、そのサービスアカウントに対する
-`roles/iam.serviceAccountTokenCreator` が要る。サービスアカウントの鍵ファイルは使えない。
+```toml
+[aws]
+profile = "example-readonly"
 
-`bucket-mcp serve` を stdio の MCP サーバとして登録する。実行ファイルは、エージェントの
-サンドボックスが書き込めない場所に置く。サンドボックスの外で資格情報を持って動くためである。
-別のアカウントを使うには、
-`serve --config <ファイル>` でもう 1 つ登録する。
+[gcp]
+project = "example-project"
+```
 
-## ビルド
+サインインは普段どおり `aws sso login` と `gcloud auth application-default login` で行う。
+サインインし直した後に、サーバを起動し直す必要は無い。
+
+**無視するもの**: 環境変数の `AWS_*` と `GOOGLE_APPLICATION_CREDENTIALS`。エージェントを
+どの環境から起動しても、config に書いたアカウントで動く。
+
+**使えないもの**: `credential_source` を使うプロファイル、端末での入力を求める
+`credential_process`、サービスアカウントの鍵ファイル、利用者本人のサインイン以外の ADC。
+
+1 つのサーバが扱うのは、AWS のプロファイル 1 つと Google Cloud の主体 1 つである。
+別のアカウントを使うには、`serve --config <ファイル>` で別の名前の登録を足す。
+
+## 読み取りだけの主体を作る
+
+サーバは、設定した主体に許されたことをすべてでき、読めるものはすべて読む。
+エージェントに見せてよいものだけを読める主体を渡す。
+
+**AWS**: 次のポリシーを付けたロールかユーザーと、そのプロファイル。
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*" },
+    { "Effect": "Allow", "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": "arn:aws:s3:::example-bucket" },
+    { "Effect": "Allow", "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::example-bucket/*" }
+  ]
+}
+```
+
+`s3:ListAllMyBuckets` は `list_buckets` に、`s3:ListBucketVersions` と `s3:GetObjectVersion` は
+版の一覧と指定に使う。要らないものは外す。自分の KMS の鍵で暗号化したオブジェクトには、
+その鍵への `kms:Decrypt` も要る。
+
+普段サインインしているプロファイルからロールを引き受けるには、次のように書く。
+
+```ini
+[profile example-readonly]
+role_arn = arn:aws:iam::<アカウント ID>:role/<ロール名>
+source_profile = <サインインしているプロファイル>
+region = ap-northeast-1
+```
+
+**Google Cloud**: バケットを読めるサービスアカウントと、それに成り代わる権限。
 
 ```bash
-make build    # → dist/bucket-mcp
-make check    # vet、試験、ビルド
+gcloud iam service-accounts create bucket-reader --project=example-project
 ```
+
+```bash
+gcloud storage buckets add-iam-policy-binding gs://example-bucket --member="serviceAccount:<そのメールアドレス>" --role=roles/storage.objectViewer
+```
+
+```bash
+gcloud iam service-accounts add-iam-policy-binding "<そのメールアドレス>" --project=example-project --member="user:<自分のメールアドレス>" --role=roles/iam.serviceAccountTokenCreator
+```
+
+```bash
+gcloud services enable iamcredentials.googleapis.com --project=example-project
+```
+
+そのうえで、config に `impersonate_service_account` を書く。書かなければ、利用者本人として動く。
+`list_buckets` には、プロジェクトの `storage.buckets.list` も要る。
+`roles/storage.objectViewer` には含まれない。
+
+## 登録する
+
+実行ファイルは絶対パスで書く（`which bucket-mcp` で分かる）。
+
+### Claude Code
+
+```bash
+claude mcp add -s user bucket-mcp -- /opt/homebrew/bin/bucket-mcp serve
+```
+
+Claude Code は MCP サーバをサンドボックスの外で動かすので、資格情報のファイルを隠したままで
+動く。隠す設定は自分で書く。セッションの起動のしかたによっては、既定のままだと読めるためである。
+`~/.claude/settings.json` に次を足す。
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "filesystem": {
+      "denyRead": ["~/.aws", "~/.config/gcloud"],
+      "denyWrite": ["~/.aws", "~/.config/gcloud", "~/.config/bucket-mcp"]
+    }
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.aws/**)", "Read(~/.config/gcloud/**)",
+      "Edit(~/.aws/**)", "Edit(~/.config/gcloud/**)", "Edit(~/.config/bucket-mcp/**)"
+    ]
+  }
+}
+```
+
+`sandbox.filesystem` はシェルのコマンドに、`permissions.deny` はサンドボックスの外で動く Read と
+Edit のツールに効く。両方が要る。プロジェクト側の設定はこれより優先されるので、
+`sandbox.enabled` を `false` にしているプロジェクトでは、ファイルがまた読めるようになる。
+
+### nagent
+
+`~/.config/nagent/mcp.json` に次を書く。
+
+```json
+{
+  "mcpServers": {
+    "bucket-mcp": { "command": "/opt/homebrew/bin/bucket-mcp", "args": ["serve"] }
+  }
+}
+```
+
+nagent は、コマンドが資格情報のファイルを読む前に、もともと利用者に尋ねる。read-only の間は、
+読むだけのものも含めて MCP のツールをすべて断る。単発実行では
+`--writable --allow 'mcp__bucket-mcp__*'` が要る。ツールの呼び出しは 60 秒で打ち切られるので、
+大きなものを download するときは `[mcp].call_timeout_sec` を延ばす。
+
+### サンドボックスから書き込ませないもの
+
+次のどれかを書き換えられると、サーバを別の主体で動かされるか、サンドボックスの外で、利用者の
+資格情報を持ったコマンドを起動される。
+
+- MCP サーバの登録ファイル（`~/.claude.json`、プロジェクトの `.mcp.json`、
+  `~/.config/nagent/mcp.json`）
+- `bucket-mcp` の実行ファイルと config
+- `~/.aws/` の全体。`credential_process` は `config` だけでなく `credentials` に書いても動く
+- `~/.config/gcloud/application_default_credentials.json`
+
+## `download_object` を確認なしで許すか
+
+ほかのツールは読むだけである。`download_object` は、次の範囲で書き込む。
+
+- 書くのは `<work_dir>/bucket-mcp/` の直下だけ。そこにあるリンクはたどらず、このサーバの
+  config のディレクトリや、資格情報や設定の置き場には書かない
+- 既存のファイルは、`overwrite` を渡したときだけ置き換える
+- ファイルが目的の名前で現れるのは、最後まで届き、大きさと、提供元がチェックサムを返すときは
+  それも合ったときに限る
+- 1 回に `download_max_bytes` まで（変えなければ 1 GiB）
+
+中身は判断しない。他人が書いたオブジェクトも、そのまま手元のディスクに届き、エージェントが
+読むことがある。また、どのツールでも、他人のバケットを読むと、こちらの主体とアドレスが相手の
+ログに残る。
+
+download の途中でサーバが強制終了されると、`.bucket-mcp-*.part` か空のファイルが残ることがある。
+後から自動では消さない。
+
+## 確かめた環境
+
+macOS（arm64）で、実物の S3 と GCS のバケットに対して、Claude Code と nagent から確かめた。
+Linux 版は、download の書き込みの部分を Linux で試験した。Windows 版は配布するが、Windows では
+動かしていない。
+
+## 文書
+
+[要件](docs/ja/bucket-mcp-rfp.ja.md)・[アーキテクチャ](docs/ja/architecture.ja.md)・
+[詳細設計](docs/ja/design.ja.md)
 
 ## ライセンス
 
