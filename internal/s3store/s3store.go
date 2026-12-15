@@ -310,7 +310,9 @@ func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
 		ContentEncoding: aws.ToString(out.ContentEncoding), ETag: etag(out.ETag), Version: aws.ToString(out.VersionId),
 		StorageClass: string(out.StorageClass), ArchiveStatus: string(out.ArchiveStatus), Restore: aws.ToString(out.Restore),
 		Encryption: encryption(out), UserMetadata: out.Metadata,
-		Pin: store.Pin{Version: aws.ToString(out.VersionId), ETag: *out.ETag},
+		// Not out.VersionId: naming a version needs s3:GetObjectVersion, even
+		// for the current one. The ETag is enough to notice a change.
+		Pin: store.Pin{Version: r.Version, ETag: *out.ETag},
 	}
 	if o.StorageClass == "" {
 		o.StorageClass = string(types.StorageClassStandard) // the header is left out for it

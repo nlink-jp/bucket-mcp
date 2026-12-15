@@ -65,8 +65,8 @@ type Ref struct {
 	Bucket, Key, Version string
 }
 
-// Pin holds a read to the version Stat saw: S3 uses Version and ETag, GCS
-// Version (the generation).
+// Pin holds a read to the content Stat saw: S3 uses the ETag, and Version when
+// the caller named one; GCS uses Version (the generation).
 type Pin struct {
 	Version, ETag string
 }

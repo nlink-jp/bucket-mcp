@@ -263,6 +263,29 @@ func TestStat(t *testing.T) {
 	}
 }
 
+// A principal with only s3:GetObject can read the current version of a
+// versioned object, as long as the request does not name it.
+func TestAVersionIsSentOnlyWhenItWasNamed(t *testing.T) {
+	for _, named := range []string{"", "V1"} {
+		s, f := newFake(t, head(map[string]string{"X-Amz-Version-Id": "V1"}), xmlError(403, "AccessDenied"))
+		ref := store.Ref{Bucket: "bkt", Key: "k", Version: named}
+		o, err := s.Stat(ctx, ref)
+		if err != nil || o.Version != "V1" {
+			t.Fatalf("%+v, %v", o, err)
+		}
+		_, err = s.Open(ctx, ref, o.Pin, &store.Range{Length: 1})
+		get := f.requests[1]
+		if get.URL.Query().Get("versionId") != named || get.Header.Get("If-Match") != `"e1"` {
+			t.Errorf("named %q: asked %s with If-Match %s", named, get.URL, get.Header.Get("If-Match"))
+		}
+		want := map[string]string{"": "s3:GetObject", "V1": "s3:GetObjectVersion"}[named]
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Details["required_permission"] != want {
+			t.Errorf("named %q: %v, want %s", named, err, want)
+		}
+	}
+}
+
 func TestOpenReadsTheRangeOfThePinnedVersion(t *testing.T) {
 	ref := store.Ref{Bucket: "bkt", Key: "k"}
 	s, f := newFake(t, answer{206, map[string]string{"Content-Range": "bytes 10-14/100"}, "hello and more than was asked"})
