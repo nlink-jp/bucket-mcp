@@ -1,0 +1,16 @@
+# bucket-mcp configuration. Copy to ~/.config/bucket-mcp/config.toml, or name
+# another file with --config. Keep only the sections you use. A key that is
+# present must have a value.
+
+[aws]
+profile = "example-readonly"     # a profile in ~/.aws/config
+# region = "ap-northeast-1"      # takes priority over the profile's region
+
+[gcp]                            # uses Application Default Credentials
+# project = "example-project"    # needed by list_buckets
+
+[limits]
+# read_default_bytes = "64KiB"   # at least 16
+# read_max_bytes     = "1MiB"    # at most 2MiB
+# list_default       = 1000
+# list_max           = 10000     # at most 50000
