@@ -1,0 +1,71 @@
+# 開発計画: bucket-mcp
+
+> Date: 2026-12-15
+> Status: 承認済み（2026-12-16）
+> 上位文書: [bucket-mcp-rfp.ja.md](bucket-mcp-rfp.ja.md)、[architecture.ja.md](architecture.ja.md)、[design.ja.md](design.ja.md)
+
+各段の終わりの条件を満たしてから次へ進む。試験は実装と同じコミットに入れ、コミットの前に `go test -race ./...` を通す。
+設計を変えるときは、文書を先に直して承認を得る。
+
+## Phase 0: 前提の実測（完了）
+
+[work/phase0-measurement.ja.md](work/phase0-measurement.ja.md)。
+
+## Phase 1: 設計（完了、2026-12-16）
+
+- アーキテクチャ・詳細設計・開発計画を日英で書く
+- 独立検証は、RFP と組織の記録に照らして 1 回、直した差分にもう 1 回。それで打ち切る
+- **終わりの条件**: アーキテクチャ §6 の変更を含めて承認を得ること。承認された変更を RFP に反映すること
+
+## Phase 2: 中核
+
+1. 骨組み（CONVENTIONS Phase 2、Go）。`_wip/bucket-mcp` を git リポにする
+2. `config`・`objuri`・`toolerr`・`textpage`（上流に触れない部品）
+3. `store` と続きのトークン、一覧を集める関数
+4. `gcsstore`: ADC、`ListBuckets`・`List`・`Stat`・`Open`
+5. `s3store`: 資格情報、リージョン、同じ 4 操作
+6. ツール: `list_buckets`・`list_objects`・`stat_object`・`read_object`・`get_usage`
+
+**終わりの条件**:
+- 詳細設計 §11 の表のうち、`save`・同時の download・版・成り代わりを除く行が試験になっていること
+- `make build` と `make vuln` が通ること
+- Claude Code と nagent に登録し、サンドボックスで資格情報を読めないセッションから、自分のバケットの一覧と読み取りができること
+
+4 と 5 は独立にレビューできる。
+
+## Phase 3: 機能
+
+1. `list_object_versions` と `version` 引数
+2. `save` と `download_object`
+3. SA の成り代わり
+4. 試験用バケットと読み取り専用の主体を作る（**利用者の作業**: AWS と GCP の作成と IAM の設定。手順はこちらが用意する）
+5. 実機の E2E
+
+**終わりの条件**:
+- 詳細設計 §11 の表がすべて試験になっていること
+- 実機の E2E が両プロバイダで通り、アーキテクチャ §7 の未測定の事項に答えが出ていること。答えが設計と違えば、文書を直して承認を得ること
+
+## Phase 4: リリース
+
+1. README と README.ja.md。次を含む
+   - 読み取り専用の主体の作り方（AWS のポリシー、GCP の SA と成り代わり）
+   - Claude Code と nagent の登録例。Claude Code では、資格情報を隠す設定（`sandbox.filesystem.denyRead` と `permissions.deny`）を並べる。nagent では、read-only のときに `--writable` と `--allow` が要ることと、大きな download には `call_timeout_sec`（既定 60 秒）を延ばすことを書く
+   - サンドボックスから書き込みを禁じるもの（アーキテクチャ §5 の一覧）
+   - `download_object` を確認なしで許すかの判断材料
+   - 無視する環境変数、使えないプロファイル（`credential_source`、端末での入力を求める `credential_process`）
+   - 強制終了のときに残りうるファイル（`.part` と 0 バイトのファイル）
+   - 確かめた環境。Windows は、配布するが実機では確かめない
+2. CHANGELOG・AGENTS.md・CLAUDE.md
+3. 独立検証は、詳細設計に照らして 1 回、直した差分にもう 1 回
+4. リリース（CONVENTIONS §Release Checklist）、util-series への統合、org profile、mcp-tactics の追随（他人のバケットを読むと相手のログに残ることを含む）、knowledge への還元
+
+**終わりの条件**: 公開され、`check-org.sh` が通ること。
+
+## 利用者の作業が要るところ
+
+| いつ | 何を |
+|---|---|
+| Phase 1 の承認 | アーキテクチャ §6 の変更の可否 |
+| Phase 2 の終わりまで | `aws sso login`（期限切れのため） |
+| Phase 3 の 4 | 試験用のバケットと主体の作成 |
+| Phase 4 の後 | Claude Code の設定の見直し（README の設定例に照らす） |
