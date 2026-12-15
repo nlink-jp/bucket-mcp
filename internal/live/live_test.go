@@ -208,7 +208,7 @@ func TestS3(t *testing.T) {
 			return b
 		},
 		write: func() ([]byte, error) {
-			return exec.Command("aws", aws("put-object", "--bucket", bucket, "--key", root+"refused", "--body", os.DevNull)...).CombinedOutput()
+			return exec.Command("aws", aws("put-object", "--bucket", bucket, "--key", root+"refused")...).CombinedOutput()
 		},
 		refused: "AccessDenied",
 	}
