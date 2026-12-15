@@ -18,7 +18,12 @@ make build           # → dist/bucket-mcp (signed on macOS); never `go build`
 make test            # fake S3 and GCS over httptest; no credentials
 make check           # vet + test + build
 make vuln            # govulncheck per release platform
+make live            # the built server against real buckets; skips a side that is not set up
 ```
+
+`scripts/live/{s3,gcs}-setup.sh` make the real buckets and their read-only
+principals, and `…-teardown.sh` remove them. They create cloud resources: run
+them only when the operator says so. Names stay in `.live/`, which git ignores.
 
 ## Structure
 
@@ -34,6 +39,7 @@ internal/gcsstore/   GCS over its JSON API; tokens from the user's ADC
 internal/s3store/    S3 over the AWS SDK; one profile, region discovery
 internal/save/       downloads into <work_dir>/bucket-mcp/, judged by pathguard
 internal/tools/      the MCP tools and get_usage
+internal/live/       the live test (build tag live)
 internal/childtest/  runs a test in a child with a temporary HOME and no network
 config.example.toml  template
 ```

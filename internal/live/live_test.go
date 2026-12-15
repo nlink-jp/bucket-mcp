@@ -1,0 +1,433 @@
+//go:build live
+
+// Package live runs the built server against real buckets (design §11). It is
+// the one place where tests use real credentials. scripts/live makes the
+// buckets and the principals that can only read them; `make live` runs this.
+//
+// What is right is asked of the provider's own command, acting as the same
+// principal, not of this server or its SDK.
+package live
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nlink-jp/mcp"
+	"github.com/nlink-jp/mcp/client"
+)
+
+const root = "e2e/"
+
+// keys are the current objects the setup scripts make, in the order of their
+// UTF-8 bytes, which is the order of both providers.
+var keys = []string{
+	"e2e/archived", "e2e/binary", "e2e/folder/", "e2e/gz.txt", "e2e/long.txt",
+	"e2e/special//double.txt", "e2e/special/a b+c%25&?#é 日本.txt", "e2e/text.txt", "e2e/versions.txt", "e2e/zero",
+}
+
+// version is one version as the provider's command tells it.
+type version struct {
+	key, id string
+	marker  bool
+	size    int64
+}
+
+// provider is the reference for one side.
+type provider struct {
+	scheme, name, bucket string
+	current              []string
+	versions             func(t *testing.T) []version
+	fetch                func(t *testing.T, v version) []byte
+	write                func() ([]byte, error) // must fail
+	refused              string                 // what the failure says
+}
+
+func env(t *testing.T, name string) string {
+	t.Helper()
+	v := os.Getenv("BUCKET_MCP_LIVE_" + name)
+	if v == "" {
+		t.Skipf("BUCKET_MCP_LIVE_%s is not set; see scripts/live", name)
+	}
+	return v
+}
+
+// run runs a provider's command and returns its standard output.
+func run(t *testing.T, name string, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, args[0], err, stderr.String())
+	}
+	return out
+}
+
+// server is the built binary, spoken to over stdio.
+type server struct {
+	t *testing.T
+	c *client.Client
+}
+
+func start(t *testing.T, config string) *server {
+	t.Helper()
+	bin, err := filepath.Abs("../../dist/bucket-mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "serve", "--config", path)
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := client.NewLineConn(out, in, func() { _ = cmd.Process.Kill() }, client.LineOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := client.Open(context.Background(), conn, client.Options{Client: mcp.Implementation{Name: "live", Version: "0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(); _ = cmd.Wait() })
+	return &server{t, c}
+}
+
+type object = map[string]any
+
+// call returns a tool's answer and whether it is an error.
+func (s *server) call(tool string, args object) (object, bool) {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	r, err := s.c.CallTool(ctx, tool, args, nil)
+	if err != nil {
+		s.t.Fatalf("%s: %v", tool, err)
+	}
+	var block struct{ Text string }
+	var out object
+	if len(r.Content) != 1 || json.Unmarshal(r.Content[0], &block) != nil || json.Unmarshal([]byte(block.Text), &out) != nil {
+		s.t.Fatalf("%s: %s", tool, r.Content)
+	}
+	return out, r.IsError
+}
+
+func (s *server) ok(tool string, args object) object {
+	s.t.Helper()
+	out, failed := s.call(tool, args)
+	if failed {
+		s.t.Fatalf("%s %v: %v", tool, args, out)
+	}
+	return out
+}
+
+func (s *server) refused(tool string, args object, code string) object {
+	s.t.Helper()
+	out, failed := s.call(tool, args)
+	if !failed || out["code"] != code {
+		s.t.Errorf("%s %v: %v, want %s", tool, args, out, code)
+	}
+	details, _ := out["details"].(object)
+	return details
+}
+
+// walk joins the pages of a list.
+func (s *server) walk(tool, uri, field string, max int) []object {
+	s.t.Helper()
+	var all []object
+	args := object{"uri": uri, "delimiter": "", "max_entries": max}
+	for {
+		r := s.ok(tool, args)
+		for _, e := range r[field].([]any) {
+			all = append(all, e.(object))
+		}
+		if r["truncated"] != true {
+			return all
+		}
+		args["continuation_token"] = r["continuation_token"]
+	}
+}
+
+func TestS3(t *testing.T) {
+	bucket, profile := env(t, "S3_BUCKET"), env(t, "S3_PROFILE")
+	aws := func(args ...string) []string { return append([]string{"--profile", profile, "s3api"}, args...) }
+	current := append(slices.Clone(keys), "e2e/kms.txt")
+	slices.Sort(current)
+	p := provider{
+		scheme: "s3://", name: "s3", bucket: bucket, current: current,
+		versions: func(t *testing.T) []version {
+			var out struct {
+				Versions, DeleteMarkers []struct {
+					Key, VersionId string
+					Size           int64
+				}
+			}
+			if err := json.Unmarshal(run(t, "aws", aws("list-object-versions", "--bucket", bucket, "--prefix", root, "--output", "json")...), &out); err != nil {
+				t.Fatal(err)
+			}
+			var vs []version
+			for _, v := range out.Versions {
+				vs = append(vs, version{v.Key, v.VersionId, false, v.Size})
+			}
+			for _, v := range out.DeleteMarkers {
+				vs = append(vs, version{v.Key, v.VersionId, true, 0})
+			}
+			return vs
+		},
+		fetch: func(t *testing.T, v version) []byte {
+			to := filepath.Join(t.TempDir(), "object")
+			run(t, "aws", aws("get-object", "--bucket", bucket, "--key", v.key, "--version-id", v.id, to)...)
+			b, err := os.ReadFile(to)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		},
+		write: func() ([]byte, error) {
+			return exec.Command("aws", aws("put-object", "--bucket", bucket, "--key", root+"refused", "--body", os.DevNull)...).CombinedOutput()
+		},
+		refused: "AccessDenied",
+	}
+	s := start(t, fmt.Sprintf("[aws]\nprofile = %q\n", profile))
+	check(t, s, p)
+
+	buckets := s.ok("list_buckets", object{"provider": "s3", "max_entries": 10000})["buckets"].([]any)
+	if !slices.ContainsFunc(buckets, func(b any) bool { return b.(object)["name"] == bucket }) {
+		t.Error("the test bucket is not listed")
+	}
+	for key, want := range map[string]string{"kms.txt": "sse-kms", "text.txt": "sse-s3"} {
+		if o := s.ok("stat_object", object{"uri": "s3://" + bucket + "/" + root + key}); o["encryption"] != want {
+			t.Errorf("%s: %v", key, o)
+		}
+	}
+	// A multipart object's checksum is not the SDK's to check; its size is ours.
+	if o := s.ok("stat_object", object{"uri": "s3://" + bucket + "/" + root + "binary"}); !strings.Contains(fmt.Sprint(o["etag"]), "-") {
+		t.Errorf("the binary object was not sent in parts: %v", o)
+	}
+	archived := object{"uri": "s3://" + bucket + "/" + root + "archived"}
+	if o := s.ok("stat_object", archived); o["storage_class"] != "GLACIER" {
+		t.Errorf("%v", o)
+	}
+	s.refused("read_object", archived, "archived")
+	archived["work_dir"] = t.TempDir()
+	s.refused("download_object", archived, "archived")
+	if d := s.refused("stat_object", object{"uri": "s3://" + bucket + "/" + root + "deleted.txt"}, "not_found"); d["delete_marker"] != true {
+		t.Errorf("a deleted object: %v", d)
+	}
+	for _, v := range p.versions(t) {
+		if v.marker {
+			if d := s.refused("stat_object", object{"uri": "s3://" + bucket + "/" + v.key, "version": v.id}, "not_found"); d["delete_marker"] != true {
+				t.Errorf("a delete marker: %v", d)
+			}
+		}
+	}
+	s.refused("stat_object", object{"uri": "s3://" + bucket + "/" + root + "text.txt", "version": "not-a-version"}, "invalid_arguments")
+}
+
+func TestGCS(t *testing.T) {
+	bucket, account, project := env(t, "GCS_BUCKET"), env(t, "GCS_ACCOUNT"), env(t, "GCP_PROJECT")
+	// The reference acts as the same principal.
+	as := "--impersonate-service-account=" + account
+	p := provider{
+		scheme: "gs://", name: "gcs", bucket: bucket, current: keys,
+		versions: func(t *testing.T) []version {
+			var out []struct {
+				Metadata struct {
+					Name, Generation, Size string
+				}
+			}
+			if err := json.Unmarshal(run(t, "gcloud", "storage", "ls", "--recursive", "--all-versions", "--json", "gs://"+bucket+"/"+root+"**", as), &out); err != nil {
+				t.Fatal(err)
+			}
+			var vs []version
+			for _, v := range out {
+				size, err := strconv.ParseInt(v.Metadata.Size, 10, 64)
+				if err != nil || v.Metadata.Generation == "" {
+					t.Fatalf("gcloud told %+v", v)
+				}
+				vs = append(vs, version{v.Metadata.Name, v.Metadata.Generation, false, size})
+			}
+			return vs
+		},
+		fetch: func(t *testing.T, v version) []byte {
+			// gcloud gives ?, # and * in a URL a meaning, so ask the API.
+			token := strings.TrimSpace(string(run(t, "gcloud", "auth", "print-access-token", as)))
+			cmd := exec.Command("curl", "-sSf", "-H", "@-", "-H", "Accept-Encoding: gzip",
+				"https://storage.googleapis.com/storage/v1/b/"+bucket+"/o/"+escape(v.key)+"?alt=media&generation="+v.id)
+			cmd.Stdin = strings.NewReader("Authorization: Bearer " + token + "\n")
+			b, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("curl: %v", err)
+			}
+			return b
+		},
+		write: func() ([]byte, error) {
+			cmd := exec.Command("gcloud", "storage", "cp", "-", "gs://"+bucket+"/"+root+"refused", as)
+			cmd.Stdin = strings.NewReader("x")
+			return cmd.CombinedOutput()
+		},
+		refused: "storage.objects.create",
+	}
+	s := start(t, fmt.Sprintf("[gcp]\nproject = %q\nimpersonate_service_account = %q\n", project, account))
+	check(t, s, p)
+
+	// The account may read the bucket and nothing of the project.
+	if d := s.refused("list_buckets", object{"provider": "gcs"}, "access_denied"); d["required_permission"] != "storage.buckets.list" {
+		t.Errorf("%v", d)
+	}
+	// GCS reads its archive class as any other.
+	if o := s.ok("read_object", object{"uri": "gs://" + bucket + "/" + root + "archived"}); o["text"] != "hello, 世界 🌏\n" {
+		t.Errorf("%v", o)
+	}
+	s.refused("stat_object", object{"uri": "gs://" + bucket + "/" + root + "deleted.txt"}, "not_found")
+}
+
+// escape encodes every byte that is not a letter or a digit.
+func escape(key string) string {
+	var b strings.Builder
+	for _, c := range []byte(key) {
+		if c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// check is what both providers must do.
+func check(t *testing.T, s *server, p provider) {
+	at := func(key string) string { return p.scheme + p.bucket + "/" + key }
+
+	// The current objects, whatever the page size.
+	for _, max := range []int{1, 2, 3, 7, 1000} {
+		var got []string
+		for _, o := range s.walk("list_objects", at(root), "objects", max) {
+			got = append(got, o["key"].(string))
+		}
+		if !slices.Equal(got, p.current) {
+			t.Fatalf("max %d: got  %q\nwant %q", max, got, p.current)
+		}
+	}
+	if r := s.ok("list_objects", object{"uri": at(root + "nothing/")}); r["returned"] != 0.0 || r["truncated"] != false {
+		t.Errorf("an empty prefix: %v", r)
+	}
+	if r := s.ok("list_objects", object{"uri": at(root)}); fmt.Sprint(r["prefixes"]) != "[e2e/folder/ e2e/special/]" {
+		t.Errorf("one level: %v", r["prefixes"])
+	}
+
+	// The versions: the same set as the provider's command, and the same order
+	// whatever the page size.
+	id := func(key, v string, marker bool) string { return fmt.Sprint(key, "|", v, "|", marker) }
+	reference := p.versions(t)
+	var want []string
+	for _, v := range reference {
+		want = append(want, id(v.key, v.id, v.marker))
+	}
+	slices.Sort(want)
+	var order []string
+	for _, max := range []int{1000, 1, 2, 3, 5} {
+		var got []string
+		latest := 0
+		for _, v := range s.walk("list_object_versions", at(root), "versions", max) {
+			got = append(got, id(v["key"].(string), v["version"].(string), v["delete_marker"] == true))
+			if v["is_latest"] == true {
+				latest++
+			}
+		}
+		if order == nil {
+			order = got
+			sorted := slices.Sorted(slices.Values(got))
+			if !slices.Equal(sorted, want) {
+				t.Fatalf("got  %q\nwant %q", sorted, want)
+			}
+			t.Logf("%s: %d versions, %d of them current", p.name, len(got), latest)
+		}
+		if !slices.Equal(got, order) {
+			t.Errorf("max %d: the versions come in another order:\n%q\n%q", max, got, order)
+		}
+	}
+
+	// Every version's bytes.
+	dir := t.TempDir()
+	for i, v := range reference {
+		if v.marker || (p.name == "s3" && v.key == root+"archived") {
+			continue
+		}
+		args := object{"uri": at(v.key), "version": v.id}
+		if o := s.ok("stat_object", args); o["size"] != float64(v.size) || o["version"] != v.id {
+			t.Errorf("%s: %v, want %d bytes", v.key, o, v.size)
+		}
+		args["work_dir"], args["filename"] = dir, fmt.Sprint("object", i)
+		r := s.ok("download_object", args)
+		content := p.fetch(t, v)
+		sum := sha256.Sum256(content)
+		if r["sha256"] != hex.EncodeToString(sum[:]) || r["size"] != float64(len(content)) {
+			t.Errorf("%s: %v differs from the %d bytes of the provider's command", v.key, r, len(content))
+		}
+		if f, err := os.Open(r["abs_path"].(string)); err != nil {
+			t.Error(err)
+		} else {
+			h := sha256.New()
+			_, _ = io.Copy(h, f)
+			_ = f.Close()
+			if hex.EncodeToString(h.Sum(nil)) != r["sha256"] {
+				t.Errorf("%s: the file is not what the answer says", v.key)
+			}
+		}
+	}
+
+	// Text, across pages, and what is not text.
+	var long strings.Builder
+	for offset := 0.0; ; {
+		r := s.ok("read_object", object{"uri": at(root + "long.txt"), "offset": offset, "max_bytes": 50001})
+		long.WriteString(r["text"].(string))
+		if r["truncated"] != true {
+			break
+		}
+		offset = r["next_offset"].(float64)
+	}
+	if !strings.HasPrefix(long.String(), "line 1, 日本\n") || !strings.HasSuffix(long.String(), "line 10000, 日本\n") || strings.Count(long.String(), "\n") != 10000 {
+		t.Errorf("the long text: %d bytes", long.Len())
+	}
+	for key, text := range map[string]string{
+		"text.txt": "hello, 世界 🌏\n", "zero": "", "versions.txt": "three\n",
+		"special/a b+c%25&?#é 日本.txt": "hello, 世界 🌏\n", "special//double.txt": "hello, 世界 🌏\n",
+	} {
+		if r := s.ok("read_object", object{"uri": at(root + key)}); r["text"] != text {
+			t.Errorf("%s: %v", key, r)
+		}
+	}
+	s.refused("read_object", object{"uri": at(root + "gz.txt")}, "compressed")
+	s.refused("read_object", object{"uri": at(root + "binary")}, "not_text")
+	s.refused("stat_object", object{"uri": at(root + "nothing")}, "not_found")
+
+	// The principal can only read.
+	if out, err := p.write(); err == nil || !strings.Contains(string(out), p.refused) {
+		t.Errorf("writing as the reader: %v\n%s", err, out)
+	}
+}

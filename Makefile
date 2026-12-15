@@ -15,7 +15,7 @@ NOTARY_PROFILE    ?= nlink-jp-notary
 # darwin ships arm64 only (no amd64, no universal). linux/windows keep their matrix.
 PLATFORMS := darwin/arm64 linux/amd64 linux/arm64 windows/amd64
 
-.PHONY: build build-all package verify-release test vet check clean help vuln
+.PHONY: build build-all package verify-release test live vet check clean help vuln
 
 ## build: Build binary for the current OS/Arch → ./dist/bucket-mcp
 build:
@@ -122,6 +122,11 @@ verify-release:
 ## test: Run all unit tests (fake S3 and GCS, no credentials)
 test:
 	go test ./...
+
+## live: Run the built server against the real test buckets that scripts/live makes
+live: build
+	@set -a; for f in .live/s3.env .live/gcs.env; do [ ! -e $$f ] || . ./$$f; done; \
+		go test -tags live -count=1 -v ./internal/live
 
 ## vet: Run go vet
 vet:

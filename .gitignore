@@ -21,3 +21,6 @@ config.toml
 
 # Claude Code local settings
 .claude/
+
+# The live test's buckets and principals (scripts/live)
+/.live/
