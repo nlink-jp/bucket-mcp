@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -44,7 +46,10 @@ func Register(s *mcptool.Server, stores Stores, limits config.Limits) error {
 	page := fmt.Sprintf(`"max_entries":{"type":"integer","minimum":1,"maximum":%d,"description":"The most entries to return. Default %d."},`+
 		`"continuation_token":{"type":"string","description":"From the previous answer, to go on with the same list. The other arguments must be the same, except max_entries."}`,
 		limits.ListMax, limits.ListDefault)
-	object := `"uri":{"type":"string","description":"s3://bucket/key or gs://bucket/key. The key is taken as it is: do not percent-encode it."}`
+	prefix := `"uri":{"type":"string","description":"s3://bucket/prefix or gs://bucket/prefix. The prefix may be empty; end it with / to look inside a level. Do not percent-encode it."},` +
+		`"delimiter":{"type":"string","description":"What separates levels. Default /. An empty string lists without levels."},`
+	object := `"uri":{"type":"string","description":"s3://bucket/key or gs://bucket/key. The key is taken as it is: do not percent-encode it."},` +
+		`"version":{"type":"string","description":"A version from list_object_versions (on GCS, the generation). Default: the current one."}`
 	schema := func(required, properties string) json.RawMessage {
 		return json.RawMessage(`{"type":"object","additionalProperties":false,"required":[` + required + `],"properties":{` + properties + `}}`)
 	}
@@ -57,9 +62,13 @@ func Register(s *mcptool.Server, stores Stores, limits config.Limits) error {
 		mcptool.Add(s, mcptool.Tool{
 			Name: "list_objects", Annotations: json.RawMessage(readOnly),
 			Description: "List the objects under a prefix, one level at a time like a directory: deeper levels come back as prefixes. Pass delimiter \"\" for everything below the prefix.",
-			InputSchema: schema(`"uri"`, `"uri":{"type":"string","description":"s3://bucket/prefix or gs://bucket/prefix. The prefix may be empty; end it with / to look inside a level. Do not percent-encode it."},`+
-				`"delimiter":{"type":"string","description":"What separates levels. Default /. An empty string lists without levels."},`+page),
+			InputSchema: schema(`"uri"`, prefix+page),
 		}, h.listObjects),
+		mcptool.Add(s, mcptool.Tool{
+			Name: "list_object_versions", Annotations: json.RawMessage(readOnly),
+			Description: "List every version of the objects under a prefix, deleted ones included. Use it to find an older version for the version argument of the other tools.",
+			InputSchema: schema(`"uri"`, prefix+page),
+		}, h.listVersions),
 		mcptool.Add(s, mcptool.Tool{
 			Name: "stat_object", Annotations: json.RawMessage(readOnly),
 			Description: "Get one object's metadata: size, time, content type, encoding, version, storage class, encryption and user metadata.",
@@ -182,34 +191,61 @@ type objectList struct {
 
 const maxDelimiter = 16
 
-func (h *handlers) listObjects(ctx context.Context, a listObjectsArgs) (any, error) {
-	u, err := objuri.Parse(a.URI)
-	if err != nil {
-		return nil, err
+// listing is a list call whose arguments are in order.
+type listing struct {
+	objuri.URI
+	delimiter string
+	max       int
+	query     []byte
+	token     string
+	store     store.Store
+}
+
+func (h *handlers) listing(tool string, a listObjectsArgs) (l listing, err error) {
+	if l.URI, err = objuri.Parse(a.URI); err != nil {
+		return l, err
 	}
-	delimiter := "/"
+	l.delimiter = "/"
 	if a.Delimiter != nil {
-		delimiter = *a.Delimiter
+		l.delimiter = *a.Delimiter
 	}
-	if len(delimiter) > maxDelimiter || !utf8.ValidString(delimiter) {
-		return nil, invalid("delimiter", "delimiter must be at most %d bytes", maxDelimiter)
+	if len(l.delimiter) > maxDelimiter || !utf8.ValidString(l.delimiter) {
+		return l, invalid("delimiter", "delimiter must be at most %d bytes", maxDelimiter)
 	}
-	max, err := h.maxEntries(a.MaxEntries)
+	if l.max, err = h.maxEntries(a.MaxEntries); err != nil {
+		return l, err
+	}
+	l.query = store.Fingerprint(tool, string(l.Provider), l.Bucket, l.Key, l.delimiter)
+	if l.token, err = store.Unseal(l.query, a.ContinuationToken); err != nil {
+		return l, err
+	}
+	l.store, err = h.store(l.Provider)
+	return l, err
+}
+
+// collect gathers pages and returns the end of the answer. fetch adds a page
+// and returns its entries, its bytes and upstream's next token.
+func (h *handlers) collect(ctx context.Context, l listing, fetch func(q store.ListQuery) (int, int, string, error)) (paging, error) {
+	returned := 0
+	next, err := store.Collect(ctx, store.NewBudget(l.max, h.limits.ListMax), l.token, func(_ context.Context, token string, max int) (int, int, string, error) {
+		n, bytes, next, err := fetch(store.ListQuery{Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, Token: token, Max: max})
+		returned += n
+		return n, bytes, next, err
+	})
+	if err != nil {
+		return paging{}, err
+	}
+	return paging{returned, next != "", store.Seal(l.query, next)}, nil
+}
+
+func (h *handlers) listObjects(ctx context.Context, a listObjectsArgs) (any, error) {
+	l, err := h.listing("list_objects", a)
 	if err != nil {
 		return nil, err
 	}
-	query := store.Fingerprint("list_objects", string(u.Provider), u.Bucket, u.Key, delimiter)
-	token, err := store.Unseal(query, a.ContinuationToken)
-	if err != nil {
-		return nil, err
-	}
-	s, err := h.store(u.Provider)
-	if err != nil {
-		return nil, err
-	}
-	out := objectList{Provider: u.Provider, Bucket: u.Bucket, Prefix: u.Key, Delimiter: delimiter, Prefixes: []string{}, Objects: []store.Entry{}}
-	next, err := store.Collect(ctx, store.NewBudget(max, h.limits.ListMax), token, func(ctx context.Context, token string, max int) (int, int, string, error) {
-		page, err := s.List(ctx, store.ListQuery{Bucket: u.Bucket, Prefix: u.Key, Delimiter: delimiter, Token: token, Max: max})
+	out := objectList{Provider: l.Provider, Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, Prefixes: []string{}, Objects: []store.Entry{}}
+	out.paging, err = h.collect(ctx, l, func(q store.ListQuery) (int, int, string, error) {
+		page, err := l.store.List(ctx, q)
 		if err != nil {
 			return 0, 0, "", err
 		}
@@ -220,30 +256,80 @@ func (h *handlers) listObjects(ctx context.Context, a listObjectsArgs) (any, err
 	if err != nil {
 		return nil, err
 	}
-	out.paging = paging{len(out.Prefixes) + len(out.Objects), next != "", store.Seal(query, next)}
 	return out, nil
 }
 
-// object parses uri and finds its store.
-func (h *handlers) object(uri string) (objuri.URI, store.Store, error) {
-	u, err := objuri.ParseObject(uri)
-	if err != nil {
-		return u, nil, err
-	}
-	s, err := h.store(u.Provider)
-	return u, s, err
+type versionList struct {
+	Provider  objuri.Provider      `json:"provider"`
+	Bucket    string               `json:"bucket"`
+	Prefix    string               `json:"prefix,omitempty"`
+	Delimiter string               `json:"delimiter,omitempty"`
+	Prefixes  []string             `json:"prefixes"`
+	Versions  []store.VersionEntry `json:"versions"`
+	paging
 }
 
-type statArgs struct {
-	URI string `json:"uri"`
-}
-
-func (h *handlers) statObject(ctx context.Context, a statArgs) (any, error) {
-	u, s, err := h.object(a.URI)
+func (h *handlers) listVersions(ctx context.Context, a listObjectsArgs) (any, error) {
+	l, err := h.listing("list_object_versions", a)
 	if err != nil {
 		return nil, err
 	}
-	o, err := s.Stat(ctx, store.Ref{Bucket: u.Bucket, Key: u.Key})
+	out := versionList{Provider: l.Provider, Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, Prefixes: []string{}, Versions: []store.VersionEntry{}}
+	out.paging, err = h.collect(ctx, l, func(q store.ListQuery) (int, int, string, error) {
+		page, err := l.store.ListVersions(ctx, q)
+		if err != nil {
+			return 0, 0, "", err
+		}
+		out.Prefixes = append(out.Prefixes, page.Prefixes...)
+		out.Versions = append(out.Versions, page.Versions...)
+		return len(page.Prefixes) + len(page.Versions), size(page.Prefixes) + size(page.Versions), page.Next, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// generation is what GCS calls a version.
+var generation = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+const maxVersion = 1024
+
+// object reads the arguments that name one object, and finds its store.
+func (h *handlers) object(uri string, version *string) (objuri.URI, store.Ref, store.Store, error) {
+	u, err := objuri.ParseObject(uri)
+	if err != nil {
+		return u, store.Ref{}, nil, err
+	}
+	ref := store.Ref{Bucket: u.Bucket, Key: u.Key}
+	if version != nil {
+		ref.Version = *version
+		switch u.Provider {
+		case objuri.GCS:
+			if _, err := strconv.ParseUint(ref.Version, 10, 64); err != nil || !generation.MatchString(ref.Version) {
+				return u, ref, nil, invalid("version", "a GCS version is a generation: a decimal number from list_object_versions")
+			}
+		default:
+			if ref.Version == "" || len(ref.Version) > maxVersion || strings.ContainsFunc(ref.Version, func(r rune) bool { return r < 0x20 || r > 0x7e }) {
+				return u, ref, nil, invalid("version", "an S3 version is 1 to %d printable ASCII characters", maxVersion)
+			}
+		}
+	}
+	s, err := h.store(u.Provider)
+	return u, ref, s, err
+}
+
+type statArgs struct {
+	URI     string  `json:"uri"`
+	Version *string `json:"version"`
+}
+
+func (h *handlers) statObject(ctx context.Context, a statArgs) (any, error) {
+	u, ref, s, err := h.object(a.URI, a.Version)
+	if err != nil {
+		return nil, err
+	}
+	o, err := s.Stat(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -254,9 +340,10 @@ func (h *handlers) statObject(ctx context.Context, a statArgs) (any, error) {
 }
 
 type readArgs struct {
-	URI      string `json:"uri"`
-	Offset   int64  `json:"offset"`
-	MaxBytes *int64 `json:"max_bytes"`
+	URI      string  `json:"uri"`
+	Version  *string `json:"version"`
+	Offset   int64   `json:"offset"`
+	MaxBytes *int64  `json:"max_bytes"`
 }
 
 type readResult struct {
@@ -273,7 +360,7 @@ type readResult struct {
 }
 
 func (h *handlers) readObject(ctx context.Context, a readArgs) (any, error) {
-	u, s, err := h.object(a.URI)
+	u, ref, s, err := h.object(a.URI, a.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +374,6 @@ func (h *handlers) readObject(ctx context.Context, a readArgs) (any, error) {
 	if max < textpage.MinBytes || max > h.limits.ReadMaxBytes {
 		return nil, invalid("max_bytes", "max_bytes must be between %d and %d", textpage.MinBytes, h.limits.ReadMaxBytes).With("max", h.limits.ReadMaxBytes)
 	}
-	ref := store.Ref{Bucket: u.Bucket, Key: u.Key}
 	o, err := s.Stat(ctx, ref)
 	if err != nil {
 		return nil, err

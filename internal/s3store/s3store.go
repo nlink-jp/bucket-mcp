@@ -198,7 +198,9 @@ func (s *Store) ListBuckets(ctx context.Context, token string, max int) (store.B
 	if token != "" {
 		in.ContinuationToken = &token
 	}
-	out, err := se.client(se.start).ListBuckets(ctx, in)
+	rctx, done, whole := s.whole(ctx, nil)
+	defer done()
+	out, err := se.client(se.start).ListBuckets(rctx, in, whole)
 	if err != nil {
 		return store.BucketPage{}, s.fail(ctx, se, err, op{permission: "s3:ListAllMyBuckets"})
 	}
@@ -229,14 +231,21 @@ func (s *Store) List(ctx context.Context, q store.ListQuery) (store.Page, error)
 		in.ContinuationToken = &q.Token
 	}
 	var out *s3.ListObjectsV2Output
+	rctx, done, whole := s.whole(ctx, nil)
+	defer done()
 	if err := s.inBucket(ctx, q.Bucket, op{permission: "s3:ListBucket"}, func(c *s3.Client) (err error) {
-		out, err = c.ListObjectsV2(ctx, in)
+		out, err = c.ListObjectsV2(rctx, in, whole)
 		return err
 	}); err != nil {
 		return store.Page{}, err
 	}
 	if aws.ToString(out.Name) != q.Bucket {
 		return store.Page{}, unexpected("S3 answered with something that is not this bucket's list")
+	}
+	// The SDK drops entries when those of one kind are not next to each other
+	// (see versions.go); S3 says how many it sent.
+	if out.KeyCount != nil && int(*out.KeyCount) != len(out.Contents)+len(out.CommonPrefixes) {
+		return store.Page{}, unexpected("S3's list does not hold as many entries as it says")
 	}
 	page := store.Page{Next: aws.ToString(out.NextContinuationToken)}
 	if aws.ToBool(out.IsTruncated) && page.Next == "" {

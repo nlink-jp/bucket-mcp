@@ -136,6 +136,7 @@ func TestListDecodesKeys(t *testing.T) {
 	for name, body := range map[string]string{
 		"a key that cannot be decoded": `<ListBucketResult><Name>bkt</Name><Contents><Key>a%zz</Key><Size>1</Size></Contents></ListBucketResult>`,
 		"no size":                      `<ListBucketResult><Name>bkt</Name><Contents><Key>a</Key></Contents></ListBucketResult>`,
+		"fewer keys than it says":      `<ListBucketResult><Name>bkt</Name><KeyCount>2</KeyCount><Contents><Key>a</Key><Size>1</Size></Contents></ListBucketResult>`,
 		"cut without a token":          `<ListBucketResult><Name>bkt</Name><IsTruncated>true</IsTruncated></ListBucketResult>`,
 		"not XML":                      `MARK {`,
 	} {
@@ -144,6 +145,77 @@ func TestListDecodesKeys(t *testing.T) {
 		if code(err) != toolerr.CodeUpstreamError || strings.Contains(fmt.Sprint(err), "MARK") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The order is the document's, with delete markers where they stand.
+func TestListVersionsKeepsTheOrder(t *testing.T) {
+	s, f := newFake(t, answer{status: 200, body: `<?xml version="1.0" encoding="UTF-8"?>
+<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>bkt</Name><IsTruncated>true</IsTruncated><EncodingType>url</EncodingType>
+<NextKeyMarker>a%2Bb+c</NextKeyMarker><NextVersionIdMarker>V9</NextVersionIdMarker>
+<DeleteMarker><Key>a+b</Key><VersionId>D1</VersionId><IsLatest>true</IsLatest><LastModified>2026-01-02T03:04:05.000Z</LastModified></DeleteMarker>
+<Version><Key>a+b</Key><VersionId>V2</VersionId><IsLatest>false</IsLatest><LastModified>2026-01-02T03:04:05.000Z</LastModified><ETag>&quot;e2&quot;</ETag><Size>12</Size><StorageClass>STANDARD</StorageClass></Version>
+<DeleteMarker><Key>a+b</Key><VersionId>D3</VersionId><IsLatest>false</IsLatest><LastModified>2026-01-02T03:04:05.000Z</LastModified></DeleteMarker>
+<Version><Key>z</Key><VersionId>null</VersionId><IsLatest>true</IsLatest><Size>0</Size></Version>
+<CommonPrefixes><Prefix>logs+x/</Prefix></CommonPrefixes></ListVersionsResult>`})
+	q := store.ListQuery{Bucket: "bkt", Prefix: "p/", Delimiter: "/", Max: 7}
+	p, err := s.ListVersions(ctx, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, v := range p.Versions {
+		got = append(got, fmt.Sprint(v.Key, "|", v.Version, "|", v.IsLatest, "|", v.DeleteMarker, "|", v.Size != nil))
+	}
+	want := []string{"a b|D1|true|true|false", "a b|V2|false|false|true", "a b|D3|false|true|false", "z|null|true|false|true"}
+	if fmt.Sprint(got) != fmt.Sprint(want) || len(p.Prefixes) != 1 || p.Prefixes[0] != "logs x/" {
+		t.Errorf("got  %v\nwant %v\n%+v", got, want, p.Prefixes)
+	}
+	if v := p.Versions[1]; *v.Size != 12 || v.ETag != "e2" || v.StorageClass != "STANDARD" || v.Updated != "2026-01-02T03:04:05Z" {
+		t.Errorf("%+v", v)
+	}
+	if u := f.requests[0].URL.Query(); !u.Has("versions") || u.Get("encoding-type") != "url" || u.Get("prefix") != "p/" || u.Get("delimiter") != "/" || u.Get("max-keys") != "7" || u.Has("key-marker") {
+		t.Errorf("asked %s", f.requests[0].URL)
+	}
+
+	// Both markers go back, the key decoded.
+	q.Token = p.Next
+	if _, err := s.ListVersions(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if u := f.requests[1].URL.Query(); u.Get("key-marker") != "a+b c" || u.Get("version-id-marker") != "V9" {
+		t.Errorf("asked %s", f.requests[1].URL)
+	}
+	q.Token = "not ours"
+	if _, err := s.ListVersions(ctx, q); code(err) != toolerr.CodeInvalidArguments || len(f.requests) != 2 {
+		t.Errorf("%v after %d requests", err, len(f.requests))
+	}
+}
+
+func TestListVersionsRefusesWhatIsNotAList(t *testing.T) {
+	for name, body := range map[string]string{
+		"another document":             `<ListBucketResult><Name>bkt</Name></ListBucketResult>`,
+		"another bucket":               `<ListVersionsResult><Name>bkx</Name></ListVersionsResult>`,
+		"no key":                       `<ListVersionsResult><Name>bkt</Name><DeleteMarker></DeleteMarker></ListVersionsResult>`,
+		"no size":                      `<ListVersionsResult><Name>bkt</Name><Version><Key>a</Key></Version></ListVersionsResult>`,
+		"a key that cannot be decoded": `<ListVersionsResult><Name>bkt</Name><DeleteMarker><Key>a%zz</Key></DeleteMarker></ListVersionsResult>`,
+		"cut without a marker":         `<ListVersionsResult><Name>bkt</Name><IsTruncated>true</IsTruncated></ListVersionsResult>`,
+		"not XML":                      `MARK {`,
+	} {
+		s, _ := newFake(t, answer{status: 200, body: body})
+		if _, err := s.ListVersions(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); code(err) != toolerr.CodeUpstreamError || strings.Contains(fmt.Sprint(err), "MARK") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s, _ := newFake(t, answer{status: 200, body: `<ListVersionsResult><Name>bkt</Name></ListVersionsResult>`})
+	if p, err := s.ListVersions(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); err != nil || len(p.Versions) != 0 || p.Next != "" {
+		t.Errorf("an empty list: %+v, %v", p, err)
+	}
+	s, _ = newFake(t, xmlError(403, "AccessDenied"))
+	_, err := s.ListVersions(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Code != toolerr.CodeAccessDenied || te.Details["required_permission"] != "s3:ListBucketVersions" {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -422,6 +494,51 @@ func TestACancelledCallIsCancelled(t *testing.T) {
 	}
 }
 
+// A list whose body is cut or stalls is a failure that can be retried, not a
+// short list and not a call that never ends. It is not retried here.
+func TestAListThatStopsPartWay(t *testing.T) {
+	stall := make(chan struct{})
+	gets := 0
+	for _, stalls := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Amz-Bucket-Region", "us-east-1")
+			if r.Method == http.MethodHead {
+				return
+			}
+			gets++
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, "<ListVersionsResult><Name>bkt</Name>")
+			w.(http.Flusher).Flush()
+			if stalls {
+				<-stall
+			}
+		}))
+		defer srv.Close()
+		s, _ := newFake(t, answer{status: 200})
+		s.idle = 50 * time.Millisecond
+		load := s.load
+		s.load = func(ctx context.Context) (aws.Config, error) {
+			cfg, err := load(ctx)
+			cfg.BaseEndpoint = &srv.URL
+			return cfg, err
+		}
+		q := store.ListQuery{Bucket: "bkt", Max: 1}
+		for name, list := range map[string]func() error{
+			"buckets":  func() error { _, err := s.ListBuckets(ctx, "", 1); return err },
+			"objects":  func() error { _, err := s.List(ctx, q); return err },
+			"versions": func() error { _, err := s.ListVersions(ctx, q); return err },
+		} {
+			gets = 0
+			err := list()
+			var te *mcptool.Error
+			if !errors.As(err, &te) || te.Code != toolerr.CodeUpstreamError || !te.Retryable || gets != 1 {
+				t.Errorf("stalls %v, %s: %+v after %d requests", stalls, name, te, gets)
+			}
+		}
+	}
+	close(stall)
+}
+
 func TestTransportFailures(t *testing.T) {
 	s, f := newFake(t, answer{status: 200})
 	load := s.load
@@ -471,10 +588,11 @@ func TestNoRequestAcceptsCharges(t *testing.T) {
 	s, f := newFake(t, answer{status: 404})
 	_, _ = s.ListBuckets(ctx, "", 1)
 	_, _ = s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
+	_, _ = s.ListVersions(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
 	_, _ = s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "k"})
 	_, _ = s.Open(ctx, store.Ref{Bucket: "bkt", Key: "k"}, store.Pin{ETag: "e"}, &store.Range{Length: 1})
-	if len(f.requests) != 5 { // Stat asks twice
-		t.Fatalf("%d requests, want 5", len(f.requests))
+	if len(f.requests) != 6 { // Stat asks twice
+		t.Fatalf("%d requests, want 6", len(f.requests))
 	}
 	for _, r := range f.requests {
 		if r.Header.Get("X-Amz-Request-Payer") != "" {

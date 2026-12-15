@@ -46,10 +46,16 @@ byte for byte: do not percent-encode it; ? and # are ordinary characters.
 - list_objects(uri, delimiter, max_entries, continuation_token)
   uri ends in a prefix, which may be empty. One level at a time: deeper levels
   are in prefixes. delimiter "" lists everything below the prefix.
-- stat_object(uri)
+- list_object_versions(uri, delimiter, max_entries, continuation_token)
+  Every version below a prefix, deleted ones included. S3 gives the newest of
+  a key first, GCS the oldest first. On S3, delete_marker true is a deletion:
+  it has no content to read.
+- stat_object(uri, version)
   Metadata of one object. encryption is the kind only, never a key's name.
-- read_object(uri, offset, max_bytes)
+- read_object(uri, version, offset, max_bytes)
   UTF-8 text from byte offset.
+
+version is one that list_object_versions gave; without it, the current one.
 
 All sizes and offsets are bytes; all times are UTC.
 
@@ -62,7 +68,8 @@ remains. Entries come in the provider's own order.
 
 Texts: while truncated is true, call again with offset = next_offset. A page
 never cuts a character, so it can be a few bytes shorter than max_bytes. If
-etag or version differs between two pages, the object changed: start again.
+etag or version differs between two pages, the object changed: start again, or
+pass version to stay with one.
 
 ## Limits
 

@@ -114,6 +114,33 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestListVersions(t *testing.T) {
+	s, f := newFake(t, answer{status: 200, body: `{"kind":"storage#objects","nextPageToken":"NEXT","prefixes":["d/"],"items":[
+		{"name":"k","size":"3","updated":"2026-01-02T03:04:05Z","etag":"E","generation":"17","storageClass":"STANDARD","timeDeleted":"2026-01-03T00:00:00Z"},
+		{"name":"k","size":"0","generation":"18"}]}`})
+	p, err := s.ListVersions(ctx, store.ListQuery{Bucket: "bkt", Prefix: "k", Token: "TOK", Max: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Versions) != 2 || len(p.Entries) != 0 || p.Next != "NEXT" || len(p.Prefixes) != 1 {
+		t.Fatalf("%+v", p)
+	}
+	old, now := p.Versions[0], p.Versions[1]
+	if old.IsLatest || old.Version != "17" || old.Generation != "17" || *old.Size != 3 || old.ETag != "E" || old.StorageClass != "STANDARD" || old.Updated != "2026-01-02T03:04:05Z" {
+		t.Errorf("%+v", old)
+	}
+	if !now.IsLatest || now.Version != "18" || *now.Size != 0 || now.DeleteMarker {
+		t.Errorf("%+v", now)
+	}
+	q := f.requests[0].URL.Query()
+	if q.Get("versions") != "true" || q.Get("pageToken") != "TOK" || q.Get("maxResults") != "7" || !strings.Contains(q.Get("fields"), "timeDeleted") {
+		t.Errorf("asked %s", f.requests[0].URL)
+	}
+	if _, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); err != nil || f.requests[1].URL.Query().Has("versions") {
+		t.Errorf("a plain list asks for versions: %s, %v", f.requests[1].URL, err)
+	}
+}
+
 func TestListBuckets(t *testing.T) {
 	s, f := newFake(t, answer{status: 200, body: `{"kind":"storage#buckets","nextPageToken":"N","unreachable":["projects/_/buckets/far-away"],
 		"items":[{"name":"bkt","timeCreated":"2026-01-02T03:04:05Z","location":"ASIA","storageClass":"NEARLINE"}]}`})
@@ -350,10 +377,11 @@ func TestNoRequestNamesAProjectToBill(t *testing.T) {
 	s, f := newFake(t, answer{206, map[string]string{"Content-Range": "bytes 0-0/1"}, `{"size":"1","generation":"1"}`})
 	_, _ = s.ListBuckets(ctx, "t", 1)
 	_, _ = s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
+	_, _ = s.ListVersions(ctx, store.ListQuery{Bucket: "bkt", Max: 1})
 	_, _ = s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "k"})
 	_, _ = s.Open(ctx, store.Ref{Bucket: "bkt", Key: "k"}, store.Pin{Version: "1"}, &store.Range{Length: 1})
-	if len(f.requests) != 4 {
-		t.Fatalf("%d requests, want 4", len(f.requests))
+	if len(f.requests) != 5 {
+		t.Fatalf("%d requests, want 5", len(f.requests))
 	}
 	for _, r := range f.requests {
 		if r.Header.Get("X-Goog-User-Project") != "" || r.URL.Query().Has("userProject") {

@@ -117,6 +117,7 @@ type object struct {
 	KMSKeyName         string            `json:"kmsKeyName"`
 	CustomerEncryption *struct{}         `json:"customerEncryption"`
 	Metadata           map[string]string `json:"metadata"`
+	TimeDeleted        *time.Time        `json:"timeDeleted"` // set on a noncurrent version
 }
 
 func (o object) size() (int64, error) {
@@ -127,27 +128,61 @@ func (o object) size() (int64, error) {
 	return n, nil
 }
 
-func (s *Store) List(ctx context.Context, lq store.ListQuery) (store.Page, error) {
-	q := url.Values{
-		"maxResults": {strconv.Itoa(lq.Max)},
-		"fields":     {"kind,nextPageToken,prefixes,items(name,size,updated,etag,generation,storageClass)"},
+// objectList is a page of the objects resource.
+type objectList struct {
+	Kind          string   `json:"kind"`
+	NextPageToken string   `json:"nextPageToken"`
+	Prefixes      []string `json:"prefixes"`
+	Items         []object `json:"items"`
+}
+
+func (s *Store) objects(ctx context.Context, lq store.ListQuery, versions bool) (objectList, error) {
+	fields := "name,size,updated,etag,generation,storageClass"
+	if versions {
+		fields += ",timeDeleted"
+	}
+	q := url.Values{"maxResults": {strconv.Itoa(lq.Max)}, "fields": {"kind,nextPageToken,prefixes,items(" + fields + ")"}}
+	if versions {
+		q.Set("versions", "true")
 	}
 	for k, v := range map[string]string{"prefix": lq.Prefix, "delimiter": lq.Delimiter, "pageToken": lq.Token} {
 		if v != "" {
 			q.Set(k, v)
 		}
 	}
-	var out struct {
-		Kind          string   `json:"kind"`
-		NextPageToken string   `json:"nextPageToken"`
-		Prefixes      []string `json:"prefixes"`
-		Items         []object `json:"items"`
-	}
+	var out objectList
 	if err := s.getJSON(ctx, "/b/"+url.PathEscape(lq.Bucket)+"/o", q, op{permission: "storage.objects.list", what: "bucket"}, &out); err != nil {
-		return store.Page{}, err
+		return objectList{}, err
 	}
 	if out.Kind != "storage#objects" {
-		return store.Page{}, unexpected("GCS answered with something that is not a list")
+		return objectList{}, unexpected("GCS answered with something that is not a list")
+	}
+	return out, nil
+}
+
+func (s *Store) ListVersions(ctx context.Context, lq store.ListQuery) (store.Page, error) {
+	out, err := s.objects(ctx, lq, true)
+	if err != nil {
+		return store.Page{}, err
+	}
+	page := store.Page{Prefixes: out.Prefixes, Next: out.NextPageToken}
+	for _, o := range out.Items {
+		size, err := o.size()
+		if err != nil {
+			return store.Page{}, err
+		}
+		page.Versions = append(page.Versions, store.VersionEntry{
+			Key: o.Name, Version: o.Generation, IsLatest: o.TimeDeleted == nil, Size: &size, Updated: store.Time(o.Updated),
+			ETag: o.ETag, Generation: o.Generation, StorageClass: o.StorageClass,
+		})
+	}
+	return page, nil
+}
+
+func (s *Store) List(ctx context.Context, lq store.ListQuery) (store.Page, error) {
+	out, err := s.objects(ctx, lq, false)
+	if err != nil {
+		return store.Page{}, err
 	}
 	page := store.Page{Prefixes: out.Prefixes, Next: out.NextPageToken}
 	for _, o := range out.Items {

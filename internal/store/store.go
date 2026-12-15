@@ -13,6 +13,7 @@ import (
 type Store interface {
 	ListBuckets(ctx context.Context, token string, max int) (BucketPage, error)
 	List(ctx context.Context, q ListQuery) (Page, error)
+	ListVersions(ctx context.Context, q ListQuery) (Page, error)
 	Stat(ctx context.Context, r Ref) (Object, error)
 	// Open returns the stored bytes of the version p pins, never
 	// decompressed: the range rng, or the whole object when rng is nil. It is
@@ -53,11 +54,27 @@ type Entry struct {
 	StorageClass string `json:"storage_class,omitempty"`
 }
 
-// Page is one upstream page. An empty page may have a Next.
+// Page is one upstream page, in upstream's order: Entries from List, Versions
+// from ListVersions. An empty page may have a Next.
 type Page struct {
 	Prefixes []string
 	Entries  []Entry
+	Versions []VersionEntry
 	Next     string
+}
+
+// VersionEntry is one version of an object. An S3 delete marker has neither
+// size, ETag nor storage class.
+type VersionEntry struct {
+	Key          string `json:"key"`
+	Version      string `json:"version"`
+	IsLatest     bool   `json:"is_latest"`
+	DeleteMarker bool   `json:"delete_marker,omitempty"`
+	Size         *int64 `json:"size,omitempty"`
+	Updated      string `json:"updated,omitempty"`
+	ETag         string `json:"etag,omitempty"`
+	Generation   string `json:"generation,omitempty"`
+	StorageClass string `json:"storage_class,omitempty"`
 }
 
 // Ref names one object. Version is empty for the current one.

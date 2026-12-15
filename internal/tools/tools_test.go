@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,8 +62,17 @@ func (b *bucket) List(_ context.Context, q store.ListQuery) (store.Page, error) 
 	return p, nil
 }
 
+func (b *bucket) ListVersions(ctx context.Context, q store.ListQuery) (store.Page, error) {
+	p, err := b.List(ctx, q)
+	for _, e := range p.Entries {
+		p.Versions = append(p.Versions, store.VersionEntry{Key: e.Key, Version: "v1", IsLatest: true, DeleteMarker: true})
+	}
+	p.Entries = nil
+	return p, err
+}
+
 func (b *bucket) Stat(_ context.Context, r store.Ref) (store.Object, error) {
-	b.calls = append(b.calls, "stat "+r.Bucket+" "+r.Key)
+	b.calls = append(b.calls, strings.TrimSpace("stat "+r.Bucket+" "+r.Key+" "+r.Version))
 	o := b.object
 	o.Size = int64(len(b.content))
 	return o, b.err
@@ -123,7 +133,7 @@ func TestTheProbesAndTheSchemaContract(t *testing.T) {
 	tooltest.ProbeMatrix(t, b)
 	tooltest.SchemaContract(t, b(t), tooltest.Contract{})
 	tools := b(t).Tools()
-	if len(tools) != 5 {
+	if len(tools) != 6 {
 		t.Fatalf("%d tools", len(tools))
 	}
 	for _, tool := range tools {
@@ -181,6 +191,67 @@ func TestListObjectsGoesOn(t *testing.T) {
 	}
 }
 
+func TestListObjectVersionsGoesOn(t *testing.T) {
+	b := &bucket{keys: []string{"p/a", "p/b/", "p/c", "p/d", "p/e"}}
+	c := tooltest.Open(t, build(Stores{objuri.S3: b}))
+	for max := 1; max <= 6; max++ {
+		var got []string
+		token := ""
+		for {
+			l := succeed[versionList](t, c, "list_object_versions", fmt.Sprintf(`{"uri":"s3://bkt/p/","max_entries":%d,"continuation_token":%q}`, max, token))
+			if l.Returned != len(l.Prefixes)+len(l.Versions) || l.Returned > max {
+				t.Fatalf("max %d: %+v", max, l)
+			}
+			got = append(got, l.Prefixes...)
+			for _, v := range l.Versions {
+				got = append(got, v.Key)
+			}
+			if token = l.ContinuationToken; !l.Truncated {
+				break
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, b.keys) {
+			t.Errorf("max %d: %q", max, got)
+		}
+	}
+
+	// The two lists do not take each other's tokens.
+	n := len(b.calls)
+	first := succeed[versionList](t, c, "list_object_versions", `{"uri":"s3://bkt/p/","max_entries":1}`)
+	refuse(t, c, "list_objects", fmt.Sprintf(`{"uri":"s3://bkt/p/","continuation_token":%q}`, first.ContinuationToken), toolerr.CodeInvalidArguments)
+	if len(b.calls) != n+1 {
+		t.Errorf("sent: %v", b.calls[n:])
+	}
+
+	want := `"versions":[{"key":"p/a","version":"v1","is_latest":true,"delete_marker":true}]`
+	if got := text(t, tooltest.Call(t, c, "list_object_versions", `{"uri":"s3://bkt/p/","max_entries":1}`)); !strings.Contains(got, want) {
+		t.Errorf("%s does not hold %s", got, want)
+	}
+	b.keys = nil
+	if got := text(t, tooltest.Call(t, c, "list_object_versions", `{"uri":"s3://bkt/none/"}`)); !strings.Contains(got, `"versions":[]`) {
+		t.Error(got)
+	}
+}
+
+func TestVersionReachesTheStore(t *testing.T) {
+	b := &bucket{content: "x"}
+	c := tooltest.Open(t, build(Stores{objuri.S3: b, objuri.GCS: b}))
+	for _, tool := range []string{"stat_object", "read_object"} {
+		for _, uri := range []string{"s3://bkt/k", "gs://bkt/k"} {
+			b.calls = nil
+			succeed[map[string]any](t, c, tool, fmt.Sprintf(`{"uri":%q,"version":"17"}`, uri))
+			if b.calls[0] != "stat bkt k 17" {
+				t.Errorf("%s %s: %v", tool, uri, b.calls)
+			}
+		}
+	}
+	// The ends of what is taken.
+	for _, uv := range [][2]string{{"gs://bkt/k", "18446744073709551615"}, {"s3://bkt/k", "null"}, {"s3://bkt/k", strings.Repeat("v", 1024)}} {
+		succeed[map[string]any](t, c, "stat_object", fmt.Sprintf(`{"uri":%q,"version":%q}`, uv[0], uv[1]))
+	}
+}
+
 func TestListBuckets(t *testing.T) {
 	b := &bucket{}
 	c := tooltest.Open(t, build(Stores{objuri.GCS: b}))
@@ -212,6 +283,16 @@ func TestArgumentsAreCheckedBeforeAnythingIsSent(t *testing.T) {
 		{"read_object", `{"uri":"s3://bkt/k","max_bytes":15}`, "max_bytes"},
 		{"read_object", `{"uri":"s3://bkt/k","max_bytes":1025}`, "max_bytes"},
 		{"stat_object", `{"uri":"s3://bkt/k","versoin":"1"}`, "versoin"},
+		{"list_object_versions", `{"uri":"s3://bkt","max_entries":501}`, "max_entries"},
+		{"list_object_versions", `{"uri":"s3://bkt","delimiter":"12345678901234567"}`, "delimiter"},
+		{"stat_object", `{"uri":"s3://bkt/k","version":""}`, "version"},
+		{"stat_object", `{"uri":"s3://bkt/k","version":"a\nb"}`, "version"},
+		{"stat_object", `{"uri":"s3://bkt/k","version":"é"}`, "version"},
+		{"read_object", `{"uri":"s3://bkt/k","version":"` + strings.Repeat("v", 1025) + `"}`, "version"},
+		{"stat_object", `{"uri":"gs://bkt/k","version":""}`, "version"},
+		{"stat_object", `{"uri":"gs://bkt/k","version":"+1"}`, "version"},
+		{"stat_object", `{"uri":"gs://bkt/k","version":"1a"}`, "version"},
+		{"read_object", `{"uri":"gs://bkt/k","version":"18446744073709551616"}`, "version"},
 		{"get_usage", `{"x":1}`, "x"},
 	} {
 		e := refuse(t, c, k.tool, k.args, toolerr.CodeInvalidArguments)
@@ -351,12 +432,27 @@ func TestTheLargestAnswerFitsOneLine(t *testing.T) {
 			break
 		}
 	}
-	inner, _ := json.Marshal(objectList{Objects: all})
-	outer := new(bytes.Buffer)
-	_ = json.NewEncoder(outer).Encode(string(inner))
-	if outer.Len() > line {
-		t.Errorf("a list is %d bytes", outer.Len())
+	fits := func(v any) {
+		t.Helper()
+		inner, _ := json.Marshal(v)
+		outer := new(bytes.Buffer)
+		if err := json.NewEncoder(outer).Encode(string(inner)); err != nil || outer.Len() > line {
+			t.Errorf("a list is %d bytes, %v", outer.Len(), err)
+		}
 	}
+	fits(objectList{Objects: all})
+
+	big := int64(1 << 60)
+	versions := make([]store.VersionEntry, store.PageSize)
+	for i := range versions {
+		versions[i] = store.VersionEntry{Key: key, Version: strings.Repeat("9", 20), Size: &big, Updated: "2026-01-02T03:04:05Z", ETag: strings.Repeat("a", 40), Generation: strings.Repeat("9", 20), StorageClass: "STANDARD"}
+	}
+	perPage = size(versions)
+	var allVersions []store.VersionEntry
+	for total := 0; total <= store.MaxListBytes; total += perPage {
+		allVersions = append(allVersions, versions...)
+	}
+	fits(versionList{Versions: allVersions})
 }
 
 // Even at Debug, with every call logged, no address or content is.

@@ -67,6 +67,9 @@ func Unseal(query []byte, token string) (string, error) {
 	return c.T, nil
 }
 
+// BadToken is the refusal of a token whose inside a provider cannot read.
+func BadToken() error { return badCursor("continuation_token is not one this server gave") }
+
 func badCursor(msg string) error {
 	return mcptool.NewError(toolerr.CodeInvalidArguments, msg).With("argument", "continuation_token")
 }
