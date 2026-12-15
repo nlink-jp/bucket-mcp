@@ -54,8 +54,19 @@ profile = "example-readonly"
 project = "example-project"
 ```
 
-サインインは普段どおり `aws sso login --profile <サインインするプロファイル>` と
-`gcloud auth application-default login` で行う。
+サーバは `aws` も `gcloud` も呼ばず、資格情報のファイルを直接読む。CLI が要るのは、サインインのときだけである。
+
+- **AWS の SSO**: `aws sso login --profile <サインインするプロファイル>`
+- **AWS のアクセスキー**: `aws` は要らない。`~/.aws/credentials` に次のように書く（`chmod 600` にする）
+
+  ```ini
+  [example-readonly]
+  aws_access_key_id = <アクセスキー ID>
+  aws_secret_access_key = <シークレットアクセスキー>
+  ```
+
+- **Google Cloud**: `gcloud auth application-default login`。このファイル（ADC）を作るのに `gcloud` が要る
+
 サインインし直した後に、サーバを起動し直す必要は無い。
 
 **無人で動かすとき**（nagent の worker など）: SSO はセッションの期限が来ると、人がサインインし直すまで
@@ -108,7 +119,7 @@ region = ap-northeast-1
 ロールの信頼ポリシーでは、サインインしている主体に `sts:AssumeRole` を許す。別のアカウントから
 引き受けるなら、その主体の側にも同じ権限が要る。
 
-**Google Cloud**: バケットを読めるサービスアカウントと、それに成り代わる権限。
+**Google Cloud**: バケットを読めるサービスアカウントと、それに成り代わる権限。コンソールで作ってもよい。
 
 ```bash
 gcloud iam service-accounts create bucket-reader --project=example-project

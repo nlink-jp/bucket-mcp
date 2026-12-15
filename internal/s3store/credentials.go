@@ -108,8 +108,7 @@ func stage(msg string) *mcptool.Error {
 }
 
 const (
-	signIn       = "the operator signs in again, with aws sso login or aws login, and --profile with the profile that signs in"
-	inConfig     = " --profile <the profile in the config>"
+	signIn       = "the operator signs in again (aws sso login or aws login, with --profile and the profile that signs in) or, for an access key, corrects it in ~/.aws/credentials"
 	loginEnded   = "please reauthenticate"                         // what the SDK ends with when a session of aws login is gone; its type is not exported
 	imdsDisabled = "access disabled to EC2 IMDS via client option" // the end of the SDK's chain
 )
@@ -130,7 +129,7 @@ func auth(reason, msg string) *mcptool.Error {
 }
 
 func profileInvalid() *mcptool.Error {
-	return auth(toolerr.ReasonProfileInvalid, "the AWS profile in the config cannot be used: it does not exist, or is incomplete, or names a file that is missing; the operator can check it with: aws configure list"+inConfig)
+	return auth(toolerr.ReasonProfileInvalid, "the AWS profile in the config cannot be used: it does not exist, or is incomplete, or names a file that is missing; the operator checks it in ~/.aws/config and ~/.aws/credentials")
 }
 
 // judge maps a failure to get credentials. The SDK's text stays here: it can
@@ -163,7 +162,7 @@ func judge(err error) *mcptool.Error {
 	case isTransport(err):
 		return stage(unreachable)
 	}
-	return auth(toolerr.ReasonSourceFailed, "the AWS profile's credentials could not be read; the operator can check them with: aws sts get-caller-identity"+inConfig)
+	return auth(toolerr.ReasonSourceFailed, "the AWS profile's credentials could not be read; the operator checks the profile in ~/.aws/config and ~/.aws/credentials")
 }
 
 func isTransport(err error) bool {

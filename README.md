@@ -57,9 +57,21 @@ profile = "example-readonly"
 project = "example-project"
 ```
 
-Sign in as usual with `aws sso login --profile <the profile you sign in to>` and
-`gcloud auth application-default login`. After signing in again there is no need
-to restart the server.
+The server runs neither `aws` nor `gcloud`; it reads the credential files itself. A CLI is needed only
+to sign in.
+
+- **AWS with SSO**: `aws sso login --profile <the profile you sign in to>`
+- **AWS with an access key**: no `aws` needed. Write this in `~/.aws/credentials` (with `chmod 600`)
+
+  ```ini
+  [example-readonly]
+  aws_access_key_id = <access key id>
+  aws_secret_access_key = <secret access key>
+  ```
+
+- **Google Cloud**: `gcloud auth application-default login`. Making this file (ADC) takes `gcloud`
+
+After signing in again there is no need to restart the server.
 
 **Running unattended** (nagent's worker, for example): when an SSO session ends, nothing works until a
 person signs in again. Name a profile in `profile` that needs no sign-in, such as the access key of an
@@ -114,7 +126,7 @@ The role's trust policy must allow the principal you sign in as to call
 `sts:AssumeRole`; from another account, that principal needs the permission too.
 
 **Google Cloud**: a service account that can read the bucket, and which you may
-act as.
+act as. The console can make them too.
 
 ```bash
 gcloud iam service-accounts create bucket-reader --project=example-project
