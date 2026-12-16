@@ -71,7 +71,7 @@ Steps 4 and 5 can be reviewed independently.
 
 **Done when**: it is published and `check-org.sh` passes.
 
-## Phase 5: doctor (v0.2.0)
+## Phase 5: doctor (done, 2026-12-16, v0.2.0)
 
 1. Design (architecture §3.5 and §4.7, detailed design §5.3 and §12). Independent verification: one pass, and one more over
    the fix diff. It stops there
