@@ -1,8 +1,9 @@
 #!/bin/sh
-# Remove what s3-setup.sh made, as .live/s3.env names it. The files the objects
-# were made from stay in .live/fixtures. If SSE-KMS was never used in the
-# account before, S3 made the AWS managed key aws/s3, which nobody can delete
-# and which costs nothing to keep.
+# Remove what s3-setup.sh made, as .live/s3.env names it. The KMS key can only
+# be scheduled for deletion: it goes after 7 days, and costs nothing until then.
+# The files the objects were made from stay in .live/fixtures. If SSE-KMS was
+# never used in the account before, S3 made the AWS managed key aws/s3, which
+# nobody can delete and which costs nothing to keep.
 set -eu
 cd "$(dirname "$0")/../.."
 . ./.live/s3.env
@@ -21,26 +22,43 @@ s3() { aws --profile "$BUCKET_MCP_LIVE_S3_ADMIN" --region "$BUCKET_MCP_LIVE_S3_R
 there() {
 	if err=$("$@" 2>&1 >/dev/null); then return 0; fi
 	case $err in
-	*'(404)'* | *NoSuchEntity*) return 1 ;;
+	*'(404)'* | *NoSuchEntity* | *'(NotFoundException)'*) return 1 ;;
 	esac
 	echo "$err" >&2
 	exit 1
 }
 
-if there s3 s3api head-bucket --bucket "$name"; then
+for b in "$name" "$name-other"; do
+	if ! there s3 s3api head-bucket --bucket "$b"; then continue; fi
 	# A few dozen versions: one request deletes them all.
-	objects=$(s3 s3api list-object-versions --bucket "$name" --max-items 900 --output json \
+	objects=$(s3 s3api list-object-versions --bucket "$b" --max-items 900 --output json \
 		--query '{Objects: [Versions, DeleteMarkers][] | [?Key].{Key: Key, VersionId: VersionId}, Quiet: `true`}')
 	case $objects in
-	*VersionId*) s3 s3api delete-objects --bucket "$name" --delete "$objects" ;;
+	*VersionId*) s3 s3api delete-objects --bucket "$b" --delete "$objects" ;;
 	esac
-	s3 s3api delete-bucket --bucket "$name"
-fi
-if there s3 iam get-role --role-name "$name"; then
-	if there s3 iam get-role-policy --role-name "$name" --policy-name read; then
-		s3 iam delete-role-policy --role-name "$name" --policy-name read
-	fi
-	s3 iam delete-role --role-name "$name"
+	s3 s3api delete-bucket --bucket "$b"
+done
+for r in "$name" "$name-kms"; do
+	if ! there s3 iam get-role --role-name "$r"; then continue; fi
+	for policy in read kms; do
+		if there s3 iam get-role-policy --role-name "$r" --policy-name "$policy"; then
+			s3 iam delete-role-policy --role-name "$r" --policy-name "$policy"
+		fi
+	done
+	s3 iam delete-role --role-name "$r"
+done
+key=${BUCKET_MCP_LIVE_S3_KMS_KEY:-}
+if [ -n "$key" ] && there s3 kms describe-key --key-id "$key"; then
+	# Only the key setup made: it carries the bucket's name.
+	state=$(s3 kms describe-key --key-id "$key" --query 'KeyMetadata.[Description,KeyState]' --output text)
+	case $state in
+	"$name"*PendingDeletion) ;;
+	"$name"*) s3 kms schedule-key-deletion --key-id "$key" --pending-window-in-days 7 >/dev/null ;;
+	*)
+		echo "not the test's key: $key" >&2
+		exit 1
+		;;
+	esac
 fi
 rm -f .live/s3.env
-echo "done. Remove the section [profile $BUCKET_MCP_LIVE_S3_PROFILE] from ~/.aws/config by hand."
+echo "done. Remove the sections [profile $BUCKET_MCP_LIVE_S3_PROFILE] and [profile $BUCKET_MCP_LIVE_S3_PROFILE-kms] from ~/.aws/config by hand."

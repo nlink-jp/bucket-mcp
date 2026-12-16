@@ -1,6 +1,7 @@
 #!/bin/sh
 # Make the GCS side of the live test: a private, versioned bucket with the test
-# objects, and a service account that can only read it, which you may act as.
+# objects, and two service accounts you may act as: one can only read it, the
+# other can read objects but not list them.
 # Enables the IAM Credentials API in the project. Undo with gcs-teardown.sh.
 #
 #   scripts/live/gcs-setup.sh <project> [location]
@@ -63,15 +64,23 @@ gcloud storage rm "gs://$name/e2e/deleted.txt" --quiet
 
 echo "reader"
 gcloud services enable iamcredentials.googleapis.com --project="$project" --quiet
-gcloud iam service-accounts create "$name" --project="$project" --display-name="bucket-mcp live test: reads one bucket" --quiet
-reader=
-for _ in 1 2 3 4 5 6; do
-	reader=$(gcloud iam service-accounts list --project="$project" --filter="email:$name" --format='value(email)')
-	if [ -n "$reader" ]; then break; fi
-	sleep 5
-done
-[ -n "$reader" ] || { echo "the new service account is not listed yet; tear down and try again" >&2; exit 1; }
+account() { # id; prints the address
+	gcloud iam service-accounts create "$1" --project="$project" --display-name="bucket-mcp live test: reads one bucket" --quiet >&2
+	for _ in 1 2 3 4 5 6; do
+		address=$(gcloud iam service-accounts list --project="$project" --filter="email~^$1@" --format='value(email)')
+		if [ -n "$address" ]; then
+			echo "$address"
+			return
+		fi
+		sleep 5
+	done
+	echo "the new service account is not listed yet; tear down and try again" >&2
+	return 1
+}
+reader=$(account "$name")
 echo "BUCKET_MCP_LIVE_GCS_ACCOUNT='$reader'" >> .live/gcs.env
+getter=$(account "$name-get")
+echo "BUCKET_MCP_LIVE_GCS_GET_ACCOUNT='$getter'" >> .live/gcs.env
 # A new account is not known everywhere at once.
 bind() {
 	for _ in 1 2 3 4 5 6; do
@@ -81,6 +90,9 @@ bind() {
 	"$@" >/dev/null
 }
 bind gcloud storage buckets add-iam-policy-binding "gs://$name" --member="serviceAccount:$reader" --role=roles/storage.objectViewer --quiet
-bind gcloud iam service-accounts add-iam-policy-binding "$reader" --project="$project" --member="user:$me" --role=roles/iam.serviceAccountTokenCreator --quiet
+bind gcloud storage buckets add-iam-policy-binding "gs://$name" --member="serviceAccount:$getter" --role=roles/storage.legacyObjectReader --quiet
+for a in "$reader" "$getter"; do
+	bind gcloud iam service-accounts add-iam-policy-binding "$a" --project="$project" --member="user:$me" --role=roles/iam.serviceAccountTokenCreator --quiet
+done
 
 echo "done. The grants take a minute or two to work; then: make live"

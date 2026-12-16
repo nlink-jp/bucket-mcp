@@ -27,9 +27,11 @@ else
 	esac
 fi
 # Asked by name: setup may have stopped before it noted the address.
-reader=$(gcloud iam service-accounts list --project="$BUCKET_MCP_LIVE_GCP_PROJECT" --filter="email:$name" --format='value(email)')
-if [ -n "$reader" ]; then
-	gcloud iam service-accounts delete "$reader" --project="$BUCKET_MCP_LIVE_GCP_PROJECT" --quiet
-fi
+for id in "$name" "$name-get"; do
+	address=$(gcloud iam service-accounts list --project="$BUCKET_MCP_LIVE_GCP_PROJECT" --filter="email~^$id@" --format='value(email)')
+	if [ -n "$address" ]; then
+		gcloud iam service-accounts delete "$address" --project="$BUCKET_MCP_LIVE_GCP_PROJECT" --quiet
+	fi
+done
 rm -f .live/gcs.env
 echo "done"
