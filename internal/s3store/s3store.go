@@ -347,6 +347,7 @@ func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
 	if o.StorageClass == "" {
 		o.StorageClass = string(types.StorageClassStandard) // the header is left out for it
 	}
+	o.Pin.KMS = o.Encryption == "sse-kms" || o.Encryption == "dsse-kms"
 	return o, nil
 }
 
@@ -404,7 +405,7 @@ func (s *Store) Open(ctx context.Context, r store.Ref, p store.Pin, rng *store.R
 	}
 	rctx, cancel := store.IdleContext(ctx)
 	var out *s3.GetObjectOutput
-	o := op{permission: readPermission(p.Version), version: r.Version != "", open: true}
+	o := op{permission: readPermission(p.Version), version: r.Version != "", open: true, kms: p.KMS}
 	if err := s.inBucket(ctx, r.Bucket, o, func(c *s3.Client) (err error) {
 		out, err = c.GetObject(rctx, in, func(o *s3.Options) { o.ResponseChecksumValidation = validation }, s.refusals(ctx, cancel))
 		return err

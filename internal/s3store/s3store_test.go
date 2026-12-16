@@ -311,7 +311,7 @@ func TestStat(t *testing.T) {
 	o, err := s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "dir/../a+b &?#%.txt", Version: "V1"})
 	if err != nil || o.Size != 5 || o.Updated != "2026-01-02T03:04:05Z" || o.ContentType != "text/plain" || o.ContentEncoding != "gzip" || o.ETag != "e1" ||
 		o.Version != "V1" || o.StorageClass != "GLACIER" || o.Restore != `ongoing-request="true"` || o.Encryption != "sse-kms" || o.UserMetadata["owner"] != "me" ||
-		o.Pin != (store.Pin{Version: "V1", ETag: `"e1"`}) || strings.Contains(fmt.Sprintf("%+v", o), "SECRETKEYNAME") {
+		o.Pin != (store.Pin{Version: "V1", ETag: `"e1"`, KMS: true}) || strings.Contains(fmt.Sprintf("%+v", o), "SECRETKEYNAME") {
 		t.Errorf("%+v, %v", o, err)
 	}
 	if got, want := f.requests[0].URL.EscapedPath(), "/bkt/dir/../a%2Bb%20%26%3F%23%25.txt"; got != want {
@@ -329,7 +329,7 @@ func TestStat(t *testing.T) {
 	} {
 		s, _ := newFake(t, head(map[string]string{h[0]: h[1]}))
 		o, err := s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "k"})
-		if err != nil || o.Encryption != want || o.StorageClass != "STANDARD" || o.Version != "" {
+		if err != nil || o.Encryption != want || o.StorageClass != "STANDARD" || o.Version != "" || o.Pin.KMS != (want == "dsse-kms") {
 			t.Errorf("%v: %+v, %v", h, o, err)
 		}
 	}
@@ -408,6 +408,50 @@ func TestAWrongChecksumIsIntegrityFailed(t *testing.T) {
 
 // Every row of design §10.1 that needs no credentials, and nothing of
 // upstream's text in any of them.
+// Content refused after its metadata was given names kms:Decrypt when a KMS key
+// encrypts it, and only for S3's own refusal. The metadata is asked for without
+// its checksum, which S3 leaves out without a word when kms:Decrypt is missing.
+func TestAMissingKMSPermissionIsNamed(t *testing.T) {
+	denied := xmlError(403, "AccessDenied")
+	for _, c := range []struct {
+		name, encryption, want string
+		get                    answer
+	}{
+		{"KMS", "aws:kms", "kms:Decrypt", denied},
+		{"two layers of KMS", "aws:kms:dsse", "kms:Decrypt", denied},
+		{"S3's own key", "AES256", "s3:GetObject", denied},
+		{"nothing said of encryption", "", "s3:GetObject", denied},
+		{"another refusal", "aws:kms", "s3:GetObject", xmlError(403, "AccountProblem")},
+		{"a proxy's refusal", "aws:kms", "s3:GetObject", answer{status: 403, body: "<html>no</html>"}},
+	} {
+		h := map[string]string{}
+		if c.encryption != "" {
+			h["X-Amz-Server-Side-Encryption"] = c.encryption
+		}
+		s, f := newFake(t, head(h), c.get)
+		ref := store.Ref{Bucket: "bkt", Key: "k"}
+		o, err := s.Stat(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Open(ctx, ref, o.Pin, nil)
+		var te *mcptool.Error
+		if !errors.As(err, &te) || te.Code != toolerr.CodeAccessDenied || te.Details["required_permission"] != c.want || strings.Contains(te.Message, "gave the object's metadata") != (c.want == "kms:Decrypt") {
+			t.Errorf("%s: %+v", c.name, err)
+		}
+		if v := f.requests[0].Header.Values("X-Amz-Checksum-Mode"); len(v) != 0 {
+			t.Errorf("%s: the metadata was asked for with its checksum: %v", c.name, v)
+		}
+	}
+	// Refused metadata says nothing of the key.
+	s, _ := newFake(t, answer{status: 403, header: map[string]string{"X-Amz-Server-Side-Encryption": "aws:kms"}}, denied)
+	_, err := s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "k"})
+	var te *mcptool.Error
+	if !errors.As(err, &te) || te.Details["required_permission"] != "s3:GetObject" {
+		t.Errorf("without metadata: %+v", err)
+	}
+}
+
 func TestErrorMapping(t *testing.T) {
 	list := func(s *Store) error {
 		_, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1})

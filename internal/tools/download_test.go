@@ -26,7 +26,7 @@ func downloadArgsOf(uri, dir, more string) string {
 }
 
 func TestDownloadObject(t *testing.T) {
-	b := &bucket{content: "\x1f\x8bbinary", object: store.Object{ETag: "e1", Version: "v1", ContentType: "application/gzip", ContentEncoding: "gzip", Pin: store.Pin{ETag: "PIN"}}}
+	b := &bucket{content: "\x1f\x8bbinary", object: store.Object{ETag: "e1", Version: "v1", ContentType: "application/gzip", ContentEncoding: "gzip", Pin: store.Pin{ETag: "PIN", KMS: true}}}
 	c := tooltest.Open(t, build(Stores{objuri.S3: b}))
 	dir := t.TempDir()
 	real, err := filepath.EvalSymlinks(dir)
@@ -42,7 +42,7 @@ func TestDownloadObject(t *testing.T) {
 	if got, err := os.ReadFile(r.AbsPath); string(got) != b.content {
 		t.Errorf("%q, %v", got, err)
 	}
-	if fmt.Sprint(b.calls) != "[stat bkt a/b.gz open a/b.gz {Version: ETag:PIN KMS:false} whole]" {
+	if fmt.Sprint(b.calls) != "[stat bkt a/b.gz open a/b.gz {Version: ETag:PIN KMS:true} whole]" {
 		t.Errorf("%v", b.calls)
 	}
 

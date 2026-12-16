@@ -331,7 +331,7 @@ func TestStatObject(t *testing.T) {
 
 // Joining the pages gives the whole text, whatever the page size.
 func TestReadObjectGoesOn(t *testing.T) {
-	b := &bucket{content: strings.Repeat("aé日😀\n", 40), object: store.Object{ETag: "e1", Version: "v1", Pin: store.Pin{Version: "v1", ETag: "PIN"}}}
+	b := &bucket{content: strings.Repeat("aé日😀\n", 40), object: store.Object{ETag: "e1", Version: "v1", Pin: store.Pin{Version: "v1", ETag: "PIN", KMS: true}}}
 	c := tooltest.Open(t, build(Stores{objuri.GCS: b}))
 	for _, max := range []int{16, 17, 63, 1024} {
 		var got strings.Builder
@@ -357,7 +357,7 @@ func TestReadObjectGoesOn(t *testing.T) {
 			t.Errorf("max_bytes %d: the pages do not join to the text", max)
 		}
 	}
-	if last := b.calls[len(b.calls)-1]; !strings.Contains(last, "PIN") {
+	if last := b.calls[len(b.calls)-1]; !strings.Contains(last, "ETag:PIN KMS:true") {
 		t.Errorf("the read is not pinned: %s", last)
 	}
 

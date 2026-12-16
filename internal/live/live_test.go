@@ -248,6 +248,119 @@ func TestS3(t *testing.T) {
 	s.refused("stat_object", object{"uri": "s3://" + bucket + "/" + root + "text.txt", "version": "not-a-version"}, "invalid_arguments")
 }
 
+// doctor runs the built command, whose report is the only thing it may say.
+func doctor(t *testing.T, config string, uris ...string) (string, int) {
+	t.Helper()
+	bin, err := filepath.Abs("../../dist/bucket-mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, append([]string{"doctor", "--config", path}, uris...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, _ := cmd.Output()
+	if stderr.Len() > 0 || cmd.ProcessState == nil {
+		t.Errorf("doctor: %s", stderr.String())
+	}
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+// reported checks one line of a report.
+func reported(t *testing.T, report, start string, parts ...string) {
+	t.Helper()
+	for _, line := range strings.Split(report, "\n") {
+		if strings.HasPrefix(line, start) {
+			for _, p := range parts {
+				if !strings.Contains(line, p) {
+					t.Errorf("%q is not in %q", p, line)
+				}
+			}
+			return
+		}
+	}
+	t.Errorf("no line starts with %q:\n%s", start, report)
+}
+
+// The customer managed key encrypts objects of two buckets, with a bucket key
+// and without. Both principals may read all of them; one may not use the key,
+// the other has the README's policy for the first bucket. Whether content can
+// be read is what the aws command, as the same principal, finds.
+func TestS3KMS(t *testing.T) {
+	bucket, other := env(t, "S3_BUCKET"), env(t, "S3_OTHER_BUCKET")
+	for _, c := range []struct {
+		profile string
+		opens   string // the bucket whose content this principal reads
+	}{{env(t, "S3_PROFILE"), ""}, {env(t, "S3_KMS_PROFILE"), bucket}} {
+		config := fmt.Sprintf("[aws]\nprofile = %q\n", c.profile)
+		s := start(t, config)
+		var uris []string
+		failed := 0
+		for _, b := range []string{bucket, other} {
+			for _, key := range []string{"kms/object-key.txt", "kms/bucket-key.txt"} {
+				uri := "s3://" + b + "/" + key
+				uris = append(uris, uri)
+				err := exec.Command("aws", "--profile", c.profile, "s3api", "get-object", "--bucket", b, "--key", key, filepath.Join(t.TempDir(), "object")).Run()
+				if (err == nil) != (b == c.opens) {
+					t.Fatalf("%s: the aws command's reading of %s: %v", c.profile, key, err)
+				}
+				if o := s.ok("stat_object", object{"uri": uri}); o["encryption"] != "sse-kms" {
+					t.Errorf("%s: %v", key, o)
+				}
+				get := object{"uri": uri, "work_dir": t.TempDir()}
+				if err == nil {
+					if o := s.ok("read_object", object{"uri": uri}); o["text"] != "hello, 世界 🌏\n" {
+						t.Errorf("%s: %v", key, o)
+					}
+					s.ok("download_object", get)
+					continue
+				}
+				failed++
+				for tool, args := range map[string]object{"read_object": {"uri": uri}, "download_object": get} {
+					if d := s.refused(tool, args, "access_denied"); d["required_permission"] != "kms:Decrypt" {
+						t.Errorf("%s %s: %v", tool, key, d)
+					}
+				}
+			}
+		}
+		report, exit := doctor(t, config, uris...)
+		if exit != 1 || strings.Count(report, "[FAIL]") != failed {
+			t.Errorf("exit %d, want %d failures:\n%s", exit, failed, report)
+		}
+		for _, uri := range uris {
+			reported(t, report, "[OK]   "+uri+" stat_object:", "sse-kms")
+			if c.opens != "" && strings.HasPrefix(uri, "s3://"+c.opens+"/") {
+				reported(t, report, "[OK]   "+uri+" read_object:")
+			} else {
+				reported(t, report, "[FAIL] "+uri+" read_object:", "kms:Decrypt", "access_denied, HTTP 403, AccessDenied")
+			}
+		}
+	}
+	text := "s3://" + bucket + "/" + root + "text.txt"
+	report, exit := doctor(t, fmt.Sprintf("[aws]\nprofile = %q\n", env(t, "S3_PROFILE")), text, "s3://"+bucket+"/"+root+"zero")
+	if exit != 0 || strings.Contains(report, "[NOTE]") || strings.Contains(report, "[SKIP]") {
+		t.Errorf("exit %d:\n%s", exit, report)
+	}
+	reported(t, report, "[OK]   "+text+" version argument:")
+}
+
+// A principal without the list permission can still read what it can name.
+func TestGCSDoctor(t *testing.T) {
+	uri := "gs://" + env(t, "GCS_BUCKET") + "/" + root
+	report, exit := doctor(t, fmt.Sprintf("[gcp]\nimpersonate_service_account = %q\n", env(t, "GCS_GET_ACCOUNT")), uri+"text.txt", uri+"zero", uri+"none")
+	if exit != 1 || strings.Count(report, "[FAIL]") != 1 {
+		t.Errorf("exit %d:\n%s", exit, report)
+	}
+	reported(t, report, "[NOTE] gcs list_buckets:", "project")
+	reported(t, report, "[NOTE] "+uri+"text.txt list_objects:", "storage.objects.list")
+	reported(t, report, "[OK]   "+uri+"text.txt read_object:")
+	reported(t, report, "[OK]   "+uri+"zero read_object:")
+	reported(t, report, "[FAIL] "+uri+"none stat_object:", "not_found")
+}
+
 func TestGCS(t *testing.T) {
 	bucket, account, project := env(t, "GCS_BUCKET"), env(t, "GCS_ACCOUNT"), env(t, "GCP_PROJECT")
 	// The reference acts as the same principal.

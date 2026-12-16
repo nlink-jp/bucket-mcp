@@ -8,8 +8,13 @@
   the config, the credentials, and whether each address can be listed and read.
   It names the permission that is missing.
 
+- README: a policy that allows `kms:Decrypt` for the objects of one bucket only.
+
 ### Changed
 
+- S3: when the content of an object encrypted with a KMS key is refused although
+  its metadata was given, the error names `kms:Decrypt` instead of
+  `s3:GetObject`.
 - Google Cloud: when the content of an object encrypted with a customer-managed
   key is refused although its metadata was given, the error points at the key
   instead of `storage.objects.get`.

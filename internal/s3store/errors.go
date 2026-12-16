@@ -19,6 +19,7 @@ type op struct {
 	permission string
 	version    bool // the caller named a version
 	open       bool // a content request, which always follows a Stat
+	kms        bool // and for content encrypted with a KMS key
 }
 
 // upstreamOf takes the machine-readable part out of an SDK error, and the
@@ -79,6 +80,12 @@ func mapError(ctx context.Context, err error, o op) *mcptool.Error {
 		return fail(toolerr.CodeArchived, "the object is archived and must be restored before it can be read; this server does not restore it")
 	case o.version && up.Status == http.StatusBadRequest && up.Code == "InvalidArgument":
 		return fail(toolerr.CodeInvalidArguments, "S3 does not accept this version").With("argument", "version")
+	case o.kms && up.Status == http.StatusForbidden && up.Code == "AccessDenied":
+		// The metadata needs the same permissions on the object and none on
+		// the key, and it was given (measured).
+		return fail(toolerr.CodeAccessDenied, "S3 gave the object's metadata but refused its content, which is encrypted with a KMS key. Most likely kms:Decrypt on that key is not allowed for this request; "+
+			"the operator checks the key's policy, the principal's policy and the conditions in both. An AWS managed key cannot be used from another account").
+			With("required_permission", "kms:Decrypt")
 	case up.Status == http.StatusForbidden:
 		return fail(toolerr.CodeAccessDenied, "S3 refused; the credentials need "+o.permission+". S3 answers the same for an object that does not exist when s3:ListBucket is missing, for a Requester Pays bucket, and for a missing KMS permission").
 			With("required_permission", o.permission)

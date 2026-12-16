@@ -104,8 +104,29 @@ Google Cloud は、組織が再認証の期限を設けていなければ、サ�
 ```
 
 `s3:ListAllMyBuckets` は `list_buckets` に、`s3:ListBucketVersions` と `s3:GetObjectVersion` は
-版の一覧と指定に使う。要らないものは外す。自分の KMS の鍵で暗号化したオブジェクトには、
-その鍵への `kms:Decrypt` も要る。
+版の一覧と指定に使う。要らないものは外す。
+
+自分の KMS の鍵で暗号化したオブジェクトには、その鍵への `kms:Decrypt` も要る。次の文を上のポリシーに
+足すと、同じ鍵をほかの用途に使っていても、このバケットのオブジェクトだけに許せる。
+
+```json
+{
+  "Effect": "Allow",
+  "Action": "kms:Decrypt",
+  "Resource": "arn:aws:kms:ap-northeast-1:<アカウント ID>:key/<鍵の ID>",
+  "Condition": {
+    "StringEquals": { "kms:ViaService": "s3.ap-northeast-1.amazonaws.com" },
+    "StringLike": { "kms:EncryptionContext:aws:s3:arn": [
+      "arn:aws:s3:::example-bucket", "arn:aws:s3:::example-bucket/*"
+    ] }
+  }
+}
+```
+
+リージョンはバケットのもの。鍵は別名でなく ID で書く。バケットの ARN は 2 つとも要る。S3 バケットキーを
+使って保存したオブジェクトには 1 つ目が、使わないものには 2 つ目が当てはまる。鍵のポリシーの側でも、
+そのアカウントの IAM ポリシーに判断を任せている必要がある（コンソールで作った鍵はそうなっている）。
+別のアカウントの鍵なら、鍵のポリシーで自分の主体を名指しで許す。
 
 普段サインインしているプロファイルからロールを引き受けるには、次のように書く。
 
@@ -256,7 +277,8 @@ download の途中でサーバが強制終了されると、`.bucket-mcp-*.part`
 macOS（arm64）では、すべてのツールを実物の S3 と GCS のバケットで確かめ、バケットの一覧と
 オブジェクトの読み取りは、サンドボックスを有効にした Claude Code と nagent のセッションからも
 確かめた。Linux では試験だけを流し、実物のバケットは読んでいない。Windows 版は配布するが、
-動かしていない。記録は [docs/ja/work](docs/ja/work/phase3-check.ja.md) にある。
+動かしていない。記録は docs/ja/work にある（[ツール](docs/ja/work/phase3-check.ja.md)、
+[`doctor` と KMS](docs/ja/work/phase5-measurement.ja.md)）。
 
 ## 文書
 

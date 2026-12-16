@@ -110,8 +110,31 @@ whatever it may read. Give it one that can read only what the agent should see.
 ```
 
 `s3:ListAllMyBuckets` is for `list_buckets`; `s3:ListBucketVersions` and
-`s3:GetObjectVersion` are for versions. Leave out what you do not need. Objects
-encrypted with your own KMS key also need `kms:Decrypt` on that key.
+`s3:GetObjectVersion` are for versions. Leave out what you do not need.
+
+Objects encrypted with your own KMS key also need `kms:Decrypt` on that key. This
+statement, added to the policy above, allows it for this bucket's objects only,
+even when the key encrypts other things too:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": "kms:Decrypt",
+  "Resource": "arn:aws:kms:ap-northeast-1:<account id>:key/<key id>",
+  "Condition": {
+    "StringEquals": { "kms:ViaService": "s3.ap-northeast-1.amazonaws.com" },
+    "StringLike": { "kms:EncryptionContext:aws:s3:arn": [
+      "arn:aws:s3:::example-bucket", "arn:aws:s3:::example-bucket/*"
+    ] }
+  }
+}
+```
+
+The region is the bucket's, and the key is named by its id, not by an alias. Both
+bucket ARNs are needed: S3 uses the first for objects stored with an S3 Bucket
+Key, the second for the others. The key's own policy must also let IAM policies of
+its account decide, as a key made in the console does; for a key of another
+account, its policy must name your principal.
 
 To reach the role from a profile you already sign in to:
 
@@ -272,7 +295,8 @@ file or an empty file can remain. Neither is removed later.
 macOS (arm64): every tool against real S3 and GCS buckets, and listing buckets
 and reading an object from sandboxed Claude Code and nagent sessions. Linux: the
 tests, with no real bucket. Windows: the build is published but has not been run.
-The records are in [docs/en/work](docs/en/work/phase3-check.md).
+The records are in docs/en/work: [the tools](docs/en/work/phase3-check.md),
+[`doctor` and KMS](docs/en/work/phase5-measurement.md).
 
 ## Documents
 
