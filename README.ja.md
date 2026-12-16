@@ -141,6 +141,25 @@ gcloud services enable iamcredentials.googleapis.com --project=example-project
 `list_buckets` には、プロジェクトの `storage.buckets.list` も要る。
 `roles/storage.objectViewer` には含まれず、`roles/storage.bucketViewer` には含まれる。
 
+## 設定を確かめる
+
+```bash
+bucket-mcp doctor s3://example-bucket/path/to/object gs://example-bucket/path/to/object
+```
+
+`doctor` は、config に書いた資格情報を取り、渡したアドレスをサーバと同じやり方で読んで、足りない権限の
+名前を示す。読むだけで、何も変えない。オブジェクトは先頭の 1 バイトだけを読み、表示しない。
+
+- 自分の端末で流す。エージェントのシェルでは、サンドボックスが資格情報を隠すので、サーバが動いていても
+  失敗する
+- `--config` を付けて登録したサーバを確かめるときは、同じ `--config` を渡す
+- 中身を読めるかを確かめるには、オブジェクトのアドレスを渡す。バケットだけのものと、`/` で終わるものは、
+  一覧だけを確かめる
+- `[FAIL]` は直す必要があるもので、終了コードが 1 になる。`[NOTE]` は、使えなくなるのがツールか引数の
+  1 つだけのもの。`[SKIP]` は確かめなかったもの
+
+サーバの登録のしかたは確かめない。エージェントが、端末とは違う `PATH` やプロキシでサーバを起動することもある。
+
 ## 登録する
 
 実行ファイルは絶対パスで書く（`which bucket-mcp` で分かる）。

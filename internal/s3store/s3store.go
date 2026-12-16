@@ -89,6 +89,22 @@ func (s *Store) session(ctx context.Context) (*session, error) {
 	return s.cur, nil
 }
 
+// Credentials gets the profile's credentials, as a call would. An access key is
+// only read: whether AWS accepts it, the first call tells.
+func (s *Store) Credentials(ctx context.Context) error {
+	se, err := s.session(ctx)
+	if err != nil {
+		return err
+	}
+	if se.cfg.Credentials == nil {
+		return auth(toolerr.ReasonNoCredentials, "the AWS profile has no credentials; "+signIn)
+	}
+	if _, err := se.cfg.Credentials.Retrieve(ctx); err != nil {
+		return s.fail(ctx, se, err, op{})
+	}
+	return nil
+}
+
 func (s *Store) drop(se *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

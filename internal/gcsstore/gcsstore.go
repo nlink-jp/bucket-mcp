@@ -47,6 +47,12 @@ func New(project, serviceAccount string) *Store {
 	return &Store{project: project, base: defaultBase, hc: hc, tokens: newTokens(hc, serviceAccount), backoff: 500 * time.Millisecond, idle: store.BodyIdle}
 }
 
+// Credentials gets an access token, as a call would.
+func (s *Store) Credentials(ctx context.Context) error {
+	_, err := s.tokens.get(ctx)
+	return err
+}
+
 func httpClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{

@@ -18,7 +18,7 @@ Project summary, structure and gotchas: see `AGENTS.md`.
 
 - **The design comes first.** Behaviour is decided in `docs/ja/design.ja.md`;
   correct the document and get it approved before code that differs from it.
-- **stdout is the JSON-RPC channel.** Nothing else may write to it.
+- **Under `serve`, stdout is the JSON-RPC channel.** Nothing else may write to it.
 - **Never pass on upstream, SDK or authentication-server text** — not in a
   result, not in a log. Codes and status only; messages are our own.
 - **Never open real credentials in a test.** Tests that resolve credentials

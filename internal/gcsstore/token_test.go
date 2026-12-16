@@ -331,3 +331,40 @@ func TestTokensAreSharedAndRenewed(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Credentials gets a token as a call would, and asks GCS nothing.
+func TestCredentialsAlone(t *testing.T) {
+	home := childtest.Home(t)
+	if home == "" {
+		return
+	}
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.FormValue("refresh_token") == "expired" {
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"access_token":"a","expires_in":3600,"token_type":"Bearer"}`)
+	}))
+	defer issuer.Close()
+	asked := 0
+	gcs := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer gcs.Close()
+	s := New("", "")
+	s.base, s.tokens.backoff = gcs.URL, time.Millisecond
+	if got := code(s.Credentials(ctx)); got != toolerr.CodeAuthError {
+		t.Errorf("without a file: %s", got)
+	}
+	writeADC(t, home, user(issuer.URL, "expired"))
+	if got := code(s.Credentials(ctx)); got != toolerr.CodeAuthError {
+		t.Errorf("with an expired sign-in: %s", got)
+	}
+	writeADC(t, home, user(issuer.URL, "alice"))
+	if err := s.Credentials(ctx); err != nil {
+		t.Errorf("after signing in: %v", err)
+	}
+	if asked != 0 {
+		t.Errorf("GCS was asked %d times", asked)
+	}
+}

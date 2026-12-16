@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -12,9 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nlink-jp/bucket-mcp/internal/config"
-	"github.com/nlink-jp/bucket-mcp/internal/gcsstore"
-	"github.com/nlink-jp/bucket-mcp/internal/objuri"
-	"github.com/nlink-jp/bucket-mcp/internal/s3store"
 	"github.com/nlink-jp/bucket-mcp/internal/save"
 	"github.com/nlink-jp/bucket-mcp/internal/tools"
 )
@@ -50,20 +46,9 @@ func newServe(s streams) *cobra.Command {
 }
 
 func newServer(cfg *config.Config, logger *slog.Logger) (*mcptool.Server, error) {
-	// Not only with [aws]: no child or library of this process may pick another
-	// principal up.
-	if s3store.ClearEnv() {
-		logger.Warn("AWS_ environment variables are ignored; the config's profile decides the principal")
-	}
-	if os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" {
-		logger.Warn("GOOGLE_APPLICATION_CREDENTIALS is ignored; only gcloud's Application Default Credentials file is used")
-	}
 	stores := tools.Stores{}
-	if cfg.AWS != nil {
-		stores[objuri.S3] = s3store.New(cfg.AWS.Profile, cfg.AWS.Region)
-	}
-	if cfg.GCP != nil {
-		stores[objuri.GCS] = gcsstore.New(cfg.GCP.Project, cfg.GCP.ServiceAccount)
+	for name, p := range openStores(cfg, func(msg string) { logger.Warn(msg) }) {
+		stores[name] = p
 	}
 	srv, err := mcptool.New(mcptool.Info{Name: "bucket-mcp", Version: Version, Instructions: tools.Instructions}, mcptool.Options{Workers: workers, Logger: logger})
 	if err != nil {

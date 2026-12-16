@@ -316,3 +316,28 @@ func TestAnAccessKeyNeedsNoCLI(t *testing.T) {
 		t.Errorf("%q, expires %v, %v", creds.AccessKeyID, creds.CanExpire, err)
 	}
 }
+
+// Credentials signs in as a call would, maps the failure the same way, and
+// asks S3 nothing.
+func TestCredentialsAlone(t *testing.T) {
+	home := childtest.Home(t)
+	if home == "" {
+		return
+	}
+	c := newCloud(t)
+	if got := judged(t, New("p", "").Credentials(ctx)); got != "auth_error profile_invalid" {
+		t.Errorf("without the profile: %s", got)
+	}
+	writeConfig(t, home, "[profile p]\nregion = us-east-1\nendpoint_url = "+c.URL+"\n")
+	if got := judged(t, New("p", "").Credentials(ctx)); got != judged(t, listWith(New("p", ""))) || !strings.HasPrefix(got, "auth_error") {
+		t.Errorf("a profile with nothing to sign in with: %s", got)
+	}
+	writeConfig(t, home, "[profile p]\nregion = us-east-1\naws_access_key_id = KEY\naws_secret_access_key = x\nendpoint_url = "+c.URL+"\n")
+	s := New("p", "")
+	if err := s.Credentials(ctx); err != nil || len(c.keys) != 0 {
+		t.Errorf("with a key: %v, S3 was asked with %v", err, c.keys)
+	}
+	if err := listWith(s); err != nil {
+		t.Errorf("the call after it: %v", err)
+	}
+}

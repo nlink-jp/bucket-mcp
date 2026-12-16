@@ -149,6 +149,27 @@ acts as you. `list_buckets` also needs `storage.buckets.list` on the project,
 which `roles/storage.objectViewer` does not hold and `roles/storage.bucketViewer`
 does.
 
+## Check the setup
+
+```bash
+bucket-mcp doctor s3://example-bucket/path/to/object gs://example-bucket/path/to/object
+```
+
+`doctor` gets the credentials the config names and reads each address with them,
+the way the server does, and names the permission that is missing. It only
+reads: of an object, the first byte, which it does not show.
+
+- Run it in your own terminal. In an agent's shell the sandbox hides the
+  credentials, so it fails there although the server works.
+- For a server registered with `--config`, pass the same `--config`.
+- Give an object's address to check that content can be read. A bucket alone, or
+  an address that ends in `/`, is only listed.
+- `[FAIL]` is something to fix, and makes the exit code 1. `[NOTE]` costs one tool
+  or argument only. `[SKIP]` was not checked.
+
+It does not look at how the server is registered. An agent may also start the
+server with another `PATH` or proxy than your terminal has.
+
 ## Register it
 
 Use the binary's absolute path (`which bucket-mcp`).

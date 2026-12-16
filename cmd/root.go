@@ -1,4 +1,4 @@
-// Package cmd is the command line: serve and --version.
+// Package cmd is the command line: serve, doctor and --version.
 package cmd
 
 import (
@@ -54,7 +54,7 @@ sandbox, is the only one that opens them.`,
 	root.SetIn(s.in)
 	root.SetOut(s.out)
 	root.SetErr(s.err)
-	root.AddCommand(newServe(s))
+	root.AddCommand(newServe(s), newDoctor())
 	return root
 }
 

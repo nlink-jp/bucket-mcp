@@ -118,8 +118,7 @@ func (h *handlers) store(p objuri.Provider) (store.Store, error) {
 	if s := h.stores[p]; s != nil {
 		return s, nil
 	}
-	section := map[objuri.Provider]string{objuri.S3: "aws", objuri.GCS: "gcp"}[p]
-	return nil, mcptool.Errorf(toolerr.CodeProviderNotConfigured, "%s is not configured: the config has no [%s] section", p, section).With("key", section)
+	return nil, objuri.NotConfigured(p)
 }
 
 func (h *handlers) maxEntries(n *int) (int, error) {

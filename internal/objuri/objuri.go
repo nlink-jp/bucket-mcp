@@ -99,6 +99,12 @@ func ParseObject(s string) (URI, error) {
 	return u, nil
 }
 
+// NotConfigured is the refusal of a provider the config has no section for.
+func NotConfigured(p Provider) error {
+	section := map[Provider]string{S3: "aws", GCS: "gcp"}[p]
+	return mcptool.Errorf(toolerr.CodeProviderNotConfigured, "%s is not configured: the config has no [%s] section", p, section).With("key", section)
+}
+
 func bad(msg string) error {
 	return mcptool.NewError(toolerr.CodeInvalidArguments, msg).With("argument", "uri")
 }

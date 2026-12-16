@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `bucket-mcp doctor [URI ...]` checks a setup in the operator's own terminal:
+  the config, the credentials, and whether each address can be listed and read.
+  It names the permission that is missing.
+
 ## [0.1.0] - 2026-12-16
 
 First release.

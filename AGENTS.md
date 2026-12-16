@@ -29,7 +29,8 @@ them only when the operator says so. Names stay in `.live/`, which git ignores.
 
 ```
 main.go              cmd.Execute()
-cmd/                 serve, --version; replaces os.Stdin and os.Stderr at start
+cmd/                 serve, doctor, --version; replaces os.Stdin and os.Stderr at start
+internal/doctor/     what doctor checks and how it reports it
 internal/config/     strict TOML, limits
 internal/objuri/     s3:// and gs:// addresses, the key kept byte for byte
 internal/toolerr/    error codes and their documented list
@@ -46,7 +47,9 @@ config.example.toml  template
 
 ## Gotchas
 
-- `os.Stdin` and `os.Stderr` are the null device while serving. Use the
+- `serve` and `doctor` make their providers with the same `openStores`. Keep it
+  so: doctor is worth something only while it uses the principals serve uses.
+- `os.Stdin` and `os.Stderr` are the null device in every command. Use the
   streams `cmd` keeps; `fmt.Fprintln(os.Stderr, …)` shows nothing.
 - The AWS SDK fixes its default file paths when its package is initialised:
   `t.Setenv("HOME", …)` does not redirect them. Use `childtest.Home`.
