@@ -450,7 +450,7 @@ config に節のあるプロバイダの確認を S3、GCS の順に行い（節
 | `<URI> list_object_versions` | S3 だけ。`ListVersions` を 1 ページ 1 件 | NOTE |
 | `<URI> version argument` | S3 で、`Stat` が版を返したときだけ。その版を指定して `Stat` する（`s3:GetObjectVersion`） | NOTE |
 
-- GCS の版の一覧と版の指定は、現行のものと同じ権限で足りるので確かめない
+- GCS の版の一覧と版の指定は、現行のものと同じ権限で足りるので確かめない。`list_objects` の NOTE には、同じ権限が要る `list_object_versions` も挙げる
 - `read_object` の行は権限だけを見る。圧縮とバイナリの判定（§8）は行わないので、`read_object` ツールが断る中身でも OK になりうる
 - `list_objects` の接頭辞にキーそのものを使うのは、キーの有無が 1 件で決まるからである（そのキーが、それで始まるキーの中で最初に並ぶ）。一覧を `s3:prefix` の完全一致で絞ったポリシーでは、親の接頭辞の一覧ができても、ここは NOTE になる
 - アクセスキーのプロファイルでは、`s3 credentials` は通信せずに OK になる。S3 がその鍵を受け入れるかは、次の `s3 list_buckets` で分かる（受け入れられなければ `auth_error` で FAIL）

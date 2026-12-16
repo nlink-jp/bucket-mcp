@@ -134,7 +134,7 @@ The region is the bucket's, and the key is named by its id, not by an alias. Bot
 bucket ARNs are needed: S3 uses the first for objects stored with an S3 Bucket
 Key, the second for the others. The key's own policy must also let IAM policies of
 its account decide, as a key made in the console does; for a key of another
-account, its policy must name your principal.
+account, its policy must allow your account or your principal.
 
 To reach the role from a profile you already sign in to:
 
@@ -187,8 +187,8 @@ reads: of an object, the first byte, which it does not show.
 - For a server registered with `--config`, pass the same `--config`.
 - Give an object's address to check that content can be read. A bucket alone, or
   an address that ends in `/`, is only listed.
-- `[FAIL]` is something to fix, and makes the exit code 1. `[NOTE]` costs one tool
-  or argument only. `[SKIP]` was not checked.
+- `[FAIL]` is something to fix, and makes the exit code 1. `[NOTE]` costs only
+  the tools or the argument it names. `[SKIP]` was not checked.
 
 It does not look at how the server is registered. An agent may also start the
 server with another `PATH` or proxy than your terminal has.

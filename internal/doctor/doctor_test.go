@@ -212,6 +212,9 @@ func TestAddresses(t *testing.T) {
 [OK]   s3://bkt/a.txt stat_object: 12 bytes, sse-s3
 [OK]   s3://bkt/a.txt read_object: the content can be read
 [OK]   s3://bkt/a.txt list_object_versions: the list works`},
+		"the sign-in ends at the list": {uri: obj, change: func(c *cloud) { c.fails = fails("list", "auth_error") }, want: `
+[FAIL] s3://bkt/a.txt list_objects: what auth_error says (auth_error)
+[SKIP] s3: nothing else was checked, because there are no usable credentials`},
 		"a list that fails otherwise": {uri: obj, change: func(c *cloud) { c.fails = fails("list", "rate_limited") }, want: `
 [FAIL] s3://bkt/a.txt list_objects: what rate_limited says (rate_limited)
 [OK]   s3://bkt/a.txt stat_object: 12 bytes, sse-s3
@@ -332,6 +335,36 @@ func TestTheRestIsStillChecked(t *testing.T) {
 	}
 	if strings.Contains(got, "s3://") || strings.Contains(got, "objects: reading") {
 		t.Errorf("more is said of S3 than that its credentials failed:\n%s", got)
+	}
+
+	// Each provider in turn, S3 first; then the addresses in their order. An
+	// object among them is enough to have checked reading.
+	s3, gcs = good(), good()
+	got, _ = run(t, s3, gcs, "gs://bkt/a.txt", "s3://bkt/a.txt", "gs://bkt/logs/", "s3://bkt/logs/")
+	var subjects []string
+	for _, line := range strings.Split(strings.TrimSpace(got), "\n") {
+		_, rest, _ := strings.Cut(line, " ")
+		subject, _, _ := strings.Cut(strings.TrimSpace(rest), ": ")
+		subjects = append(subjects, subject)
+	}
+	if want := []string{
+		"s3 credentials", "s3 list_buckets", "gcs credentials", "gcs list_buckets",
+		"gs://bkt/a.txt list_objects", "gs://bkt/a.txt stat_object", "gs://bkt/a.txt read_object",
+		"s3://bkt/a.txt list_objects", "s3://bkt/a.txt stat_object", "s3://bkt/a.txt read_object", "s3://bkt/a.txt list_object_versions",
+		"gs://bkt/logs/ list_objects", "s3://bkt/logs/ list_objects", "s3://bkt/logs/ list_object_versions",
+	}; !slices.Equal(subjects[:len(subjects)-1], want) {
+		t.Errorf("reported %q, want %q", subjects, want)
+	}
+	if want := []string{"credentials", "buckets", "list bkt/a.txt", "stat bkt/a.txt", "open bkt/a.txt", "versions bkt/a.txt", "list bkt/logs/", "versions bkt/logs/"}; !slices.Equal(s3.calls, want) {
+		t.Errorf("S3 was asked %v, want %v", s3.calls, want)
+	}
+
+	// One permission serves both of GCS's lists.
+	unlisted := good()
+	unlisted.fails = fails("list", "access_denied", "required_permission", "storage.objects.list")
+	got, _ = run(t, nil, unlisted, "gs://bkt/a.txt")
+	if want := "[NOTE] gs://bkt/a.txt list_objects: refused; needs storage.objects.list. list_objects and list_object_versions cannot be used there\n"; !strings.Contains(got, want) {
+		t.Errorf("%q is not in\n%s", want, got)
 	}
 
 	gone := good()

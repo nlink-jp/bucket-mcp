@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,15 @@ type fakeS3 struct {
 	*httptest.Server
 	mu   sync.Mutex
 	keys map[string]int
+}
+
+// asked returns the keys that came since the last time.
+func (f *fakeS3) asked() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	was := f.keys
+	f.keys = map[string]int{}
+	return was
 }
 
 func newFakeS3(t *testing.T, good string) *fakeS3 {
@@ -100,15 +110,71 @@ doctor: no check failed
 	if out != want || errs != "" || exit != 0 {
 		t.Errorf("exit %d, stderr %q\n%s\nwant\n%s", exit, errs, out, want)
 	}
-	if len(s3.keys) != 1 || s3.keys["PROFILEKEY"] == 0 {
-		t.Errorf("S3 was asked with %v", s3.keys)
+	if asked := s3.asked(); len(asked) != 1 || asked["PROFILEKEY"] == 0 {
+		t.Errorf("S3 was asked with %v", asked)
 	}
 
 	// An address that cannot be read ends the run before anything is sent.
-	clear(s3.keys)
 	out, errs, exit = doctorRun(t, home, nil, "s3://bkt/a.txt", "https://bkt/a.txt")
-	if out != "" || exit != 1 || !strings.Contains(errs, `"https://bkt/a.txt": uri must start with`) || len(s3.keys) != 0 {
-		t.Errorf("a bad address: exit %d, %q, %q, asked with %v", exit, out, errs, s3.keys)
+	if out != "" || exit != 1 || !strings.Contains(errs, `"https://bkt/a.txt": uri must start with`) || len(s3.asked()) != 0 {
+		t.Errorf("a bad address: exit %d, %q, %q", exit, out, errs)
+	}
+}
+
+// The config's region and service account are used. Without the account the
+// server would read as the user, who may read more; doctor would not notice,
+// because it makes its providers the same way.
+func TestTheConfigsPrincipalIsUsed(t *testing.T) {
+	home := t.TempDir()
+	var mu sync.Mutex
+	var scopes, hosts []string
+	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		scopes = append(scopes, r.Header.Get("Authorization"))
+		mu.Unlock()
+		_, _ = io.WriteString(w, `<ListAllMyBucketsResult></ListAllMyBucketsResult>`)
+	}))
+	defer s3.Close()
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"MARK-token","expires_in":3600,"token_type":"Bearer"}`)
+	}))
+	defer issuer.Close()
+	// Google's own addresses can only be reached through this proxy, which
+	// notes the host and refuses.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hosts = append(hosts, r.Host)
+		mu.Unlock()
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	write(t, filepath.Join(home, ".aws", "config"), "[profile p]\nregion = us-west-2\nendpoint_url = "+s3.URL+"\n")
+	write(t, filepath.Join(home, ".aws", "credentials"), "[p]\naws_access_key_id = KEY\naws_secret_access_key = x\n")
+	write(t, filepath.Join(home, ".config", "gcloud", "application_default_credentials.json"),
+		fmt.Sprintf(`{"type":"authorized_user","client_id":"id","client_secret":"s","refresh_token":"r","token_uri":%q}`, issuer.URL))
+	for account, want := range map[string]string{"": "storage.googleapis.com:443", "MARK@example.iam.gserviceaccount.com": "iamcredentials.googleapis.com:443"} {
+		config := "[aws]\nprofile = \"p\"\nregion = \"eu-north-1\"\n[gcp]\nproject = \"MARK-project\"\n"
+		if account != "" {
+			config += fmt.Sprintf("impersonate_service_account = %q\n", account)
+		}
+		write(t, configPath(home), config)
+		mu.Lock()
+		scopes, hosts = nil, nil
+		mu.Unlock()
+		out, errs, _ := doctorRun(t, home, []string{"HTTPS_PROXY=" + proxy.URL})
+		mu.Lock()
+		scopes, hosts := slices.Clone(scopes), slices.Clone(hosts)
+		mu.Unlock()
+		if strings.Contains(out+errs, "MARK") {
+			t.Errorf("%q: the report holds what it must not: %s%s", account, out, errs)
+		}
+		if slices.Sort(hosts); !slices.Equal(slices.Compact(hosts), []string{want}) {
+			t.Errorf("%q: asked %v, want only %s\n%s", account, hosts, want, out)
+		}
+		if len(scopes) != 1 || !strings.Contains(scopes[0], "/eu-north-1/s3/") {
+			t.Errorf("S3 was asked with %v", scopes)
+		}
 	}
 }
 
@@ -128,10 +194,13 @@ func TestDoctorWithoutAConfig(t *testing.T) {
 	if out, _, exit = doctorRun(t, home, nil); exit != 1 || strings.Contains(out, "MARK") {
 		t.Errorf("with an unknown key: exit %d, %q", exit, out)
 	}
-	// A named file that is missing does not fall back to the default one.
+	// A named file that is missing, or an empty name, does not fall back to the
+	// default one.
 	write(t, configPath(home), "[aws]\nprofile = \"p\"\n")
-	if out, _, exit = doctorRun(t, home, nil, "--config", filepath.Join(home, "no.toml")); exit != 1 || !strings.Contains(out, "no.toml") || strings.Contains(out, "[OK]") {
-		t.Errorf("with a missing --config: exit %d, %q", exit, out)
+	for _, named := range []string{filepath.Join(home, "no.toml"), ""} {
+		if out, _, exit = doctorRun(t, home, nil, "--config", named); exit != 1 || !strings.Contains(out, named) || strings.Contains(out, "[OK]") {
+			t.Errorf("with --config %q: exit %d, %q", named, exit, out)
+		}
 	}
 }
 

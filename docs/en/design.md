@@ -451,7 +451,7 @@ The checks of each provider that has a section in the config come first, S3 then
 | `<URI> list_object_versions` | S3 only. `ListVersions`, one page of one entry | NOTE |
 | `<URI> version argument` | S3 only, when `Stat` returned a version. Calls `Stat` with that version named (`s3:GetObjectVersion`) | NOTE |
 
-- For GCS, listing versions and naming one need the same permissions as the current objects, so they are not checked
+- For GCS, listing versions and naming one need the same permissions as the current objects, so they are not checked. The NOTE of `list_objects` names `list_object_versions` too, which needs the same permission
 - The `read_object` line is about permission only. It does not look for compressed or binary content (§8), so it can be OK for content the `read_object` tool refuses
 - `list_objects` uses the key itself as the prefix because one entry then settles whether the key exists: it sorts first among the keys that start with it. Under a policy that limits lists to an exact `s3:prefix`, this is a NOTE even if the parent prefix can be listed
 - For an access-key profile, `s3 credentials` is OK without any communication. Whether S3 accepts the key shows in the next line, `s3 list_buckets` (if not, it is a FAIL with `auth_error`)

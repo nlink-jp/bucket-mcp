@@ -316,7 +316,7 @@ func TestARefusedKeyIsNamed(t *testing.T) {
 		kms    bool
 		status int
 		named  bool
-	}{{true, 403, true}, {false, 403, false}, {true, 404, false}} {
+	}{{true, 403, true}, {false, 403, false}, {true, 404, false}, {true, 429, false}, {true, 503, false}} {
 		s, _ := newFake(t, htmlError(c.status))
 		_, err := s.Open(ctx, store.Ref{Bucket: "bkt", Key: "k"}, store.Pin{Version: "1", KMS: c.kms}, nil)
 		var te *mcptool.Error

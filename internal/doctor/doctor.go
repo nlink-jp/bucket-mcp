@@ -170,7 +170,11 @@ func (c *checks) list(p Provider, u objuri.URI, subject string) bool {
 	case code == "":
 		c.OK(line, "the list works")
 	case code == toolerr.CodeAccessDenied && object:
-		c.Note(line, refused(err)+" list_objects cannot be used there")
+		lost := "list_objects"
+		if u.Provider == objuri.GCS { // where one permission serves both lists
+			lost = "list_objects and list_object_versions"
+		}
+		c.Note(line, refused(err)+" "+lost+" cannot be used there")
 	default:
 		c.fail(u.Provider, line, err)
 		if code == toolerr.CodeNotFound {
@@ -292,10 +296,8 @@ func describe(err error) string {
 // printable keeps what a key may hold, an escape sequence for example, from
 // acting on the terminal.
 func printable(s string) string {
-	for _, r := range s {
-		if !unicode.IsPrint(r) {
-			return strconv.Quote(s)
-		}
+	if strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return strconv.Quote(s)
 	}
 	return s
 }
