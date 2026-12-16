@@ -33,7 +33,7 @@ the same --config. It does not look at how the server is registered, and the
 server may be started with another PATH or proxy than your terminal has.
 
 The exit code is 1 when a check failed. A NOTE costs only the tool or argument
-it names; a SKIP was not checked.`,
+it names, or tells of ignored environment variables; a SKIP was not checked.`,
 		Example: "  bucket-mcp doctor\n  bucket-mcp doctor s3://example-bucket/logs/a.txt gs://example-bucket/",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			uris := make([]objuri.URI, 0, len(args))

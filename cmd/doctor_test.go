@@ -126,6 +126,10 @@ doctor: no check failed
 // because it makes its providers the same way.
 func TestTheConfigsPrincipalIsUsed(t *testing.T) {
 	home := t.TempDir()
+	adc := filepath.Join(home, ".config", "gcloud")
+	if runtime.GOOS == "windows" {
+		adc = filepath.Join(home, "gcloud") // below APPDATA
+	}
 	var mu sync.Mutex
 	var scopes, hosts []string
 	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +155,7 @@ func TestTheConfigsPrincipalIsUsed(t *testing.T) {
 	defer proxy.Close()
 	write(t, filepath.Join(home, ".aws", "config"), "[profile p]\nregion = us-west-2\nendpoint_url = "+s3.URL+"\n")
 	write(t, filepath.Join(home, ".aws", "credentials"), "[p]\naws_access_key_id = KEY\naws_secret_access_key = x\n")
-	write(t, filepath.Join(home, ".config", "gcloud", "application_default_credentials.json"),
+	write(t, filepath.Join(adc, "application_default_credentials.json"),
 		fmt.Sprintf(`{"type":"authorized_user","client_id":"id","client_secret":"s","refresh_token":"r","token_uri":%q}`, issuer.URL))
 	for account, want := range map[string]string{"": "storage.googleapis.com:443", "MARK@example.iam.gserviceaccount.com": "iamcredentials.googleapis.com:443"} {
 		config := "[aws]\nprofile = \"p\"\nregion = \"eu-north-1\"\n[gcp]\nproject = \"MARK-project\"\n"

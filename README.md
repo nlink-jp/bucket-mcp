@@ -188,7 +188,8 @@ reads: of an object, the first byte, which it does not show.
 - Give an object's address to check that content can be read. A bucket alone, or
   an address that ends in `/`, is only listed.
 - `[FAIL]` is something to fix, and makes the exit code 1. `[NOTE]` costs only
-  the tools or the argument it names. `[SKIP]` was not checked.
+  the tools or the argument it names, or tells of environment variables that are
+  ignored. `[SKIP]` was not checked.
 
 It does not look at how the server is registered. An agent may also start the
 server with another `PATH` or proxy than your terminal has.
