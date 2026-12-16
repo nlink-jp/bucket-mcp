@@ -83,9 +83,12 @@ type Ref struct {
 }
 
 // Pin holds a read to the content Stat saw: S3 uses the ETag, and Version when
-// the caller named one; GCS uses Version (the generation).
+// the caller named one; GCS uses Version (the generation). KMS says that the
+// content is encrypted with a key of the key service, whose refusal Open can
+// then name.
 type Pin struct {
 	Version, ETag string
+	KMS           bool
 }
 
 // Object is one object's metadata.

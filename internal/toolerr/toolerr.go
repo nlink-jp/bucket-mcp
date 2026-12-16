@@ -59,7 +59,7 @@ var Codes = []CodeDoc{
 	{CodeMissingArgument, "a required argument was left out or null; details.argument names it", "give it", "no"},
 	{CodeProviderNotConfigured, "the config has no section for this provider, or lacks the key in details.key", "use the configured provider, or ask the operator", "no"},
 	{CodeNotFound, "no such bucket, object or version; details.what says which, or unknown when the provider does not say", "check the name with list_buckets or list_objects. details.delete_marker true means it was deleted: list_object_versions shows the versions that remain", "no"},
-	{CodeAccessDenied, "the credentials lack the permission in details.required_permission. On S3 it can also mean the object does not exist (without list permission), a Requester Pays bucket, or a missing KMS permission", "check the name, then tell the operator the permission. " + checkSetup, "no"},
+	{CodeAccessDenied, "the credentials lack the permission in details.required_permission; without that detail, the message says the likely cause. On S3 it can also mean the object does not exist (without list permission), a Requester Pays bucket, or a missing KMS permission", "check the name, then tell the operator the permission. " + checkSetup, "no"},
 	{CodeAuthError, "the credentials are missing, expired or rejected; details.reason says which", "the operator does what the message says. " + checkSetup, "no"},
 	{CodeRequesterPays, "the bucket charges the requester; this server never accepts charges", "read it another way", "no"},
 	{CodeArchived, "the object is in an archive storage class and has not been restored", "ask the operator to restore it", "no"},

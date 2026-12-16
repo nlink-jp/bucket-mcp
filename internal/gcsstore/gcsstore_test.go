@@ -192,9 +192,12 @@ func TestStat(t *testing.T) {
 	if f.requests[0].URL.Query().Get("generation") != "98" {
 		t.Errorf("asked %s", f.requests[0].URL)
 	}
+	if o.Pin.KMS {
+		t.Error("an object without a key of its own is pinned as one with it")
+	}
 	for _, want := range []string{"cmek", "csek"} {
 		o, err := s.Stat(ctx, store.Ref{Bucket: "bkt", Key: "k"})
-		if err != nil || o.Encryption != want || strings.Contains(fmt.Sprintf("%+v", o), "SECRETKEYNAME") {
+		if err != nil || o.Encryption != want || o.Pin.KMS != (want == "cmek") || strings.Contains(fmt.Sprintf("%+v", o), "SECRETKEYNAME") {
 			t.Errorf("%+v, %v, want %s without the key's name", o, err, want)
 		}
 	}
@@ -302,6 +305,27 @@ func TestErrorMapping(t *testing.T) {
 		}
 		if strings.Contains(fmt.Sprintf("%+v", *te), "MARK") {
 			t.Errorf("%s passes on upstream's text: %+v", c.name, *te)
+		}
+	}
+}
+
+// Content refused after its metadata was given: with a customer-managed key the
+// key is the likely cause, and no permission of the reader's is named.
+func TestARefusedKeyIsNamed(t *testing.T) {
+	for _, c := range []struct {
+		kms    bool
+		status int
+		named  bool
+	}{{true, 403, true}, {false, 403, false}, {true, 404, false}} {
+		s, _ := newFake(t, htmlError(c.status))
+		_, err := s.Open(ctx, store.Ref{Bucket: "bkt", Key: "k"}, store.Pin{Version: "1", KMS: c.kms}, nil)
+		var te *mcptool.Error
+		if !errors.As(err, &te) {
+			t.Fatal(err)
+		}
+		_, permission := te.Details["required_permission"]
+		if strings.Contains(te.Message, "service agent") != c.named || permission != (c.status == 403 && !c.named) {
+			t.Errorf("%+v: %+v", c, *te)
 		}
 	}
 }

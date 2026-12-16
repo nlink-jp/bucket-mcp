@@ -42,6 +42,12 @@ func refusal(ctx context.Context, resp *http.Response, body []byte, o op) *mcpto
 		// Every argument the API requires is always sent, so "required" can
 		// only be the missing project to bill.
 		return fail(toolerr.CodeRequesterPays, "the bucket is a Requester Pays bucket: reading it bills the reader, which this server never accepts")
+	case status == http.StatusForbidden && o.kms:
+		// The same permission gave the metadata, and it is the service agent,
+		// not the reader, that uses the key: no permission of the reader's is
+		// named.
+		return fail(toolerr.CodeAccessDenied, "GCS gave the object's metadata but refused its content, which is encrypted with a customer-managed key. "+
+			"Most likely the Cloud Storage service agent of the bucket's project may not use that key; the operator checks the key's state and who may use it")
 	case status == http.StatusForbidden:
 		return fail(toolerr.CodeAccessDenied, "the credentials may not do this; they need "+o.permission).With("required_permission", o.permission)
 	case status == http.StatusNotFound && reason == "notFound":

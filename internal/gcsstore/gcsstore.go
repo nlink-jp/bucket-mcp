@@ -239,7 +239,7 @@ func (s *Store) Stat(ctx context.Context, r store.Ref) (store.Object, error) {
 	case o.CustomerEncryption != nil:
 		out.Encryption = "csek"
 	case o.KMSKeyName != "":
-		out.Encryption = "cmek"
+		out.Encryption, out.Pin.KMS = "cmek", true
 	}
 	return out, nil
 }
@@ -255,7 +255,7 @@ func (s *Store) Open(ctx context.Context, r store.Ref, p store.Pin, rng *store.R
 		h.Set("Range", rng.Header())
 		limit = rng.Length
 	}
-	o := op{permission: "storage.objects.get", open: true}
+	o := op{permission: "storage.objects.get", open: true, kms: p.KMS}
 	rctx, cancel := store.IdleContext(ctx)
 	resp, err := s.do(ctx, rctx, objectPath(r), q, h, o)
 	if err != nil {
@@ -276,6 +276,7 @@ type op struct {
 	what       string // details.what when GCS answers notFound
 	missing    string // the message then, when what does not say it
 	open       bool   // a content request, which always follows a Stat
+	kms        bool   // and for content encrypted with a customer-managed key
 }
 
 func (s *Store) getJSON(ctx context.Context, path string, q url.Values, o op, out any) error {

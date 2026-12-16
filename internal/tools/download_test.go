@@ -42,7 +42,7 @@ func TestDownloadObject(t *testing.T) {
 	if got, err := os.ReadFile(r.AbsPath); string(got) != b.content {
 		t.Errorf("%q, %v", got, err)
 	}
-	if fmt.Sprint(b.calls) != "[stat bkt a/b.gz open a/b.gz {Version: ETag:PIN} whole]" {
+	if fmt.Sprint(b.calls) != "[stat bkt a/b.gz open a/b.gz {Version: ETag:PIN KMS:false} whole]" {
 		t.Errorf("%v", b.calls)
 	}
 

@@ -8,6 +8,12 @@
   the config, the credentials, and whether each address can be listed and read.
   It names the permission that is missing.
 
+### Changed
+
+- Google Cloud: when the content of an object encrypted with a customer-managed
+  key is refused although its metadata was given, the error points at the key
+  instead of `storage.objects.get`.
+
 ## [0.1.0] - 2026-12-16
 
 First release.
