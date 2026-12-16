@@ -175,7 +175,7 @@ anything is sent.
 `Stat` succeeds, the encryption is KMS and only `Open` gets `AccessDenied`, almost certainly `kms:Decrypt` is not allowed for that
 request. `read_object` and
 `download_object` also call `Open` after `Stat`, so this is not a judgement of `doctor` alone: the error names the same
-permission on every path. The documentation does not say outright that HEAD succeeds without the KMS permission, so it is
+permission on every path. The documentation does not say outright that HEAD succeeds without the KMS permission, so it was
 measured on the real service before the implementation (§7).
 
 With GCS customer-managed keys (CMEK), the Cloud Storage service agent decrypts, not the reader, and most metadata stays
@@ -224,7 +224,7 @@ deny the sandbox writes to them.
 
 ## 7. Measured after the design
 
-These could not be measured when this was designed. Neither answer changes the design.
+These could not be measured when this was designed. None of the answers changes the design.
 
 - **The body S3 returns for an authenticated request to a Requester Pays bucket without the charge header**: 403
   `AccessDenied` with only the message "Access Denied". It cannot be told from other missing permissions, so it gets no
@@ -232,11 +232,10 @@ These could not be measured when this was designed. Neither answer changes the d
 - **Real responses for versions, gzip, archive classes and KMS**: checked on the test buckets
   ([record](work/phase3-check.md))
 
-**Not measured yet**: what HeadObject and GetObject answer to a principal that has `s3:GetObject` but not `kms:Decrypt`. §4.7's
-recognition rests on HeadObject answering 200 and GetObject 403 `AccessDenied`. Also, what GCS answers to a principal without
-`storage.objects.list` for an object that does not exist (if it is a 403, the message needs the same caution as S3's). Both are
-measured before the implementation; if the first is otherwise, the design is corrected and approved. What the
-message says after the second is decided in detailed design §10.2 (development plan, Phase 5).
+- **What S3 answers to a principal without `kms:Decrypt`** (v0.2.0): 200 to HeadObject and 403 `AccessDenied` to GetObject, as
+  §4.7's recognition needs ([measurement](work/phase5-measurement.md))
+- **What GCS answers to a principal without `storage.objects.list` about an object that does not exist** (v0.2.0): 404. Unlike
+  S3 it does not hide that, so the message of a 403 stays as it is (same record)
 
 ## 8. Out of scope
 

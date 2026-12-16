@@ -167,7 +167,7 @@ work_dir の判定（pathguard）は、プロジェクトの中の `.claude` を
 チェックサムを求めたときだけである（S3 の API の文書）。このサーバは HeadObject でチェックサムを求めない。だから、`Stat` が通り、
 暗号化が KMS で、`Open` だけが `AccessDenied` なら、まず間違いなく `kms:Decrypt` がその要求に許されていない。`read_object` と `download_object` も `Stat` の後に `Open`
 するので、`doctor` だけの判断にせず、どの経路のエラーでも同じ名前を返す。文書は「KMS の権限が無くても HEAD は通る」と直接は
-書いていないので、実装の前に実物で測る（§7）。
+書いていないので、実装の前に実物で確かめた（§7）。
 
 GCS の顧客管理の鍵（CMEK）は、読む側でなく Cloud Storage のサービスエージェントが復号する。鍵が使えなくても、メタデータはほぼ
 読める（どちらも GCS の文書）。`Stat` と `Open` に要る主体の権限は同じ `storage.objects.get` なので、`Stat` の後に CMEK の中身だけが
@@ -213,16 +213,16 @@ CRC32C も CMEK で暗号化される（GCS の文書）。`Stat` は CRC32C も
 
 ## 7. 実装の後に測った事項
 
-設計の時点では測れていなかった。どちらも、設計を変える結果ではなかった。
+設計の時点では測れていなかった。どれも、設計を変える結果ではなかった。
 
 - **S3 の Requester Pays に、認証済みで課金ヘッダなしに送ったときの本文**: 403 `AccessDenied` で、文言は
   「Access Denied」だけ。ほかの権限不足と見分けられないので、専用のコードは作らない（[実測](work/phase1-measurement.ja.md)）
 - **版・gzip・アーカイブ層・KMS の実物の応答**: 試験用バケットで確かめた（[記録](work/phase3-check.ja.md)）
 
-**まだ測っていないもの**: `s3:GetObject` はあるが `kms:Decrypt` の無い主体への、HeadObject と GetObject の応答。§4.7 の見分けは、
-HeadObject が 200、GetObject が 403 `AccessDenied` になることに拠る。あわせて、GCS で `storage.objects.list` の無い主体が、無い
-オブジェクトを指したときの応答（403 なら、S3 と同じ注意が文言に要る）。どちらも実装の前に測る。
-前者が違えば、設計を直して承認を得る。後者の結果による文言は詳細設計 §10.2 に決めてある（開発計画 Phase 5）。
+- **`kms:Decrypt` の無い主体への、S3 の応答**（v0.2.0）: HeadObject は 200、GetObject は 403 `AccessDenied`。§4.7 の見分けの
+  とおり（[実測](work/phase5-measurement.ja.md)）
+- **`storage.objects.list` の無い主体への、無いオブジェクトについての GCS の応答**（v0.2.0）: 404。S3 と違って有無を伏せない
+  ので、403 の文言は変えない（同じ記録）
 
 ## 8. 対象外
 
