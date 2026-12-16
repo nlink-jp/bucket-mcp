@@ -102,6 +102,14 @@ func TestErrorsDoNotQuoteTheFile(t *testing.T) {
 	}
 }
 
+// The names of unknown keys are shown, but do not act on the terminal.
+func TestUnknownKeysArePrintable(t *testing.T) {
+	_, err := load(t, "\"\\u001b[2Jx\" = 1\n[aws]\nprofile = \"p\"\nother = 1\n")
+	if err == nil || strings.Contains(err.Error(), "\x1b") || !strings.Contains(err.Error(), `\x1b[2Jx`) || !strings.Contains(err.Error(), "aws.other") {
+		t.Errorf("%q", err)
+	}
+}
+
 // A file named with --config that is not there is an error even when the
 // default file is: falling back would run as another principal.
 func TestANamedFileIsTheOnlyOneRead(t *testing.T) {

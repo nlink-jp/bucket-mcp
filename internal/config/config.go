@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/nlink-jp/toml"
 
@@ -143,6 +144,10 @@ func describe(err error) string {
 		names := make([]string, len(unknown.Keys))
 		for i, k := range unknown.Keys {
 			names[i] = k.String()
+			// A name that would act on the terminal is quoted.
+			if strings.ContainsFunc(names[i], func(r rune) bool { return !unicode.IsPrint(r) }) {
+				names[i] = strconv.Quote(names[i])
+			}
 		}
 		return "unknown key(s): " + strings.Join(names, ", ")
 	case errors.As(err, &decode):

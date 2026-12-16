@@ -19,6 +19,11 @@
   key is refused although its metadata was given, the error points at the key
   instead of `storage.objects.get`.
 
+### Fixed
+
+- The name of an unknown config key is quoted when it holds characters that
+  would act on the terminal.
+
 ## [0.1.0] - 2026-12-16
 
 First release.
