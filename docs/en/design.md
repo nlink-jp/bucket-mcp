@@ -356,7 +356,7 @@ In both tables, cancellation is decided by the caller's ctx, not by the SDK's er
 | Other failures to fetch a token; the second 401 | `auth_error` |
 | 404, 412 and 416 from `Open` | `object_changed` |
 | 400 with the reason `required`, `userProjectMissing` or `UserProjectMissing` | `requester_pays` (we always send the required arguments, so `required` can only mean this) |
-| 403. v0.2.0: for an `Open` whose `Pin.KMS` is true, the message points at the service agent's permission on the key. For other 403s, if the measurement of the development plan's Phase 5 step 2 shows that a principal without the list permission gets a 403 for an object that does not exist too, the message also says that the object may not exist | `access_denied` |
+| 403. v0.2.0: for an `Open` whose `Pin.KMS` is true, the message points at the service agent's permission on the key. The message of other 403s stays: unlike S3, GCS gives even a principal without the list permission a 404 for an object that does not exist ([measured](work/phase5-measurement.md)) | `access_denied` |
 | 404 with the JSON reason `notFound` | `not_found` |
 | 429 | `rate_limited` |
 | Anything else (including a 404 that is not JSON) | `upstream_error` |

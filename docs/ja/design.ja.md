@@ -355,7 +355,7 @@ UTF-8 の BOM は残す。Shift_JIS や UTF-16 は `not_text` になり、downlo
 | トークンの取得のほかの失敗、401 の 2 回目 | `auth_error` |
 | `Open` の 404・412・416 | `object_changed` |
 | 400 で、理由が `required`・`userProjectMissing`・`UserProjectMissing` | `requester_pays`（必須の引数はこちらが必ず送るので、`required` はこれだけを指す） |
-| 403。v0.2.0: `Pin.KMS` が真の `Open` では、サービスエージェントの鍵の権限を疑う文言にする。ほかの 403 では、開発計画 Phase 5 の 2 の実測で、一覧の権限の無い主体に無いオブジェクトも 403 を返すと分かれば、「オブジェクトが無いこともある」を文言に足す | `access_denied` |
+| 403。v0.2.0: `Pin.KMS` が真の `Open` では、サービスエージェントの鍵の権限を疑う文言にする。ほかの 403 の文言は変えない。S3 と違い、一覧の権限の無い主体にも、無いオブジェクトは 404 を返す（[実測](work/phase5-measurement.ja.md)） | `access_denied` |
 | 404 で、JSON の理由が `notFound` | `not_found` |
 | 429 | `rate_limited` |
 | ほか（JSON でない 404 を含む） | `upstream_error` |
