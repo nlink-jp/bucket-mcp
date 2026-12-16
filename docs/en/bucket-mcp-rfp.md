@@ -1,7 +1,7 @@
 # RFP: bucket-mcp
 
 > Generated: 2026-12-15
-> Status: Approved (2026-12-16; reflects the changes made in design: [architecture.md](architecture.md) §6)
+> Status: Approved (2026-12-16; reflects the changes made in design: [architecture.md](architecture.md) §6). The addition of `doctor` (v0.2.0) was approved the same day
 
 ## 1. Problem Statement
 
@@ -20,6 +20,10 @@ The user is the nlink-jp operator. Target runtimes are Claude Code and nagent.
 ### Commands / API Surface
 
 An MCP server (stdio). Command: `bucket-mcp serve [--config <path>]`.
+
+The operator's command for checking the setup, run in a terminal, is `bucket-mcp doctor [--config <path>] [<URI> ...]`.
+With the same config and principal as `serve`, it checks that credentials can be obtained and that the given URIs can be
+read, and names the permission that is missing. It is not an MCP tool.
 
 Objects are addressed by URI: `s3://<bucket>/<key>`, `gs://<bucket>/<key>`. Tools that take a prefix accept
 `s3://<bucket>/<prefix>`.
@@ -93,7 +97,7 @@ The config holds environment-specific values such as project IDs and profile nam
   - A server-side bucket allowlist
   - Narrowing ADC scopes
   - Server-side spill (writing results to files); handled by response bounds and accounting
-  - Resuming an interrupted download, a `doctor` command, S3 directory buckets and access point ARNs, GCS soft-deleted objects, and caching results
+  - Resuming an interrupted download, S3 directory buckets and access point ARNs, GCS soft-deleted objects, and caching results
 
 ## 4. Development Plan
 
@@ -135,6 +139,11 @@ repository.
 README / README.ja.md (how to create a read-only principal, which files the sandbox must protect, registration
 examples per runtime), CHANGELOG, AGENTS.md. Release steps per CONVENTIONS.md §Release Checklist. Integration into
 util-series, org profile, mcp-tactics update, knowledge feedback.
+
+### Phase 5: doctor (v0.2.0)
+
+The `doctor` command, which checks the settings and permissions, and an error that recognizes a missing KMS permission.
+The design is [detailed design §12](design.md); the steps are in the [development plan](development-plan.md).
 
 ### Independently reviewable units
 
@@ -193,3 +202,4 @@ interactive CLI client for one service (cli-series) nor a security-investigation
 - **Default bounds** as recommended (read 64 KiB / 1 MiB; lists 1,000 / 10,000 entries)
 - **Test buckets** newly created in both AWS and GCP
 - **Requester Pays out of scope**, refused with a structured error
+- **The `doctor` command** (2026-12-16, proposed by the user): the design had left it out. Right after the release, the question came up of how to write a policy that limits a KMS permission to one bucket. Startup succeeds without credentials and S3's 403 does not tell its causes apart, so a mistake in the settings stays unknown until the first read. The decision was changed, so that it can be checked on the spot

@@ -1,7 +1,7 @@
 # RFP: bucket-mcp
 
 > Generated: 2026-12-15
-> Status: 承認済み（2026-12-16。設計で変えた点を反映: [architecture.ja.md](architecture.ja.md) §6）
+> Status: 承認済み（2026-12-16。設計で変えた点を反映: [architecture.ja.md](architecture.ja.md) §6）。`doctor` の追加（v0.2.0）も同日承認
 
 ## 1. Problem Statement
 
@@ -19,6 +19,9 @@
 ### Commands / API Surface
 
 MCP サーバ（stdio）。コマンドは `bucket-mcp serve [--config <path>]`。
+
+運用者が端末で使う確認のコマンドが `bucket-mcp doctor [--config <path>] [<URI> ...]`。`serve` と同じ config と主体で、
+資格情報を得られるか、渡した URI を読めるかを確かめ、足りない権限の名前を示す。MCP のツールにはしない。
 
 オブジェクトの場所は URI で指定する: `s3://<bucket>/<key>`、`gs://<bucket>/<key>`。
 接頭辞を取るツールは `s3://<bucket>/<prefix>` を受ける。
@@ -92,7 +95,7 @@ config にはプロジェクト ID やプロファイル名など環境固有の
   - サーバ側のバケット許可リスト
   - ADC のスコープの縮小
   - サーバ側のスピル（結果をファイルに落とす仕組み）。応答の上限と計上で扱う
-  - 中断した download の再開、`doctor` コマンド、S3 のディレクトリバケットとアクセスポイントの ARN、GCS の論理削除されたオブジェクト、結果のキャッシュ
+  - 中断した download の再開、S3 のディレクトリバケットとアクセスポイントの ARN、GCS の論理削除されたオブジェクト、結果のキャッシュ
 
 ## 4. Development Plan
 
@@ -132,6 +135,11 @@ GCP の SA 成り代わり。AWS と GCP に試験専用のバケットと読み
 README / README.ja.md（読み取り専用の主体の作り方、サンドボックスで守るべきファイル、ランタイムごとの登録例）、
 CHANGELOG、AGENTS.md。リリース手順は CONVENTIONS.md §Release Checklist。util-series への統合、org profile、
 mcp-tactics の追随、knowledge への還元。
+
+### Phase 5: doctor（v0.2.0）
+
+設定と権限を確かめる `doctor` コマンドと、KMS の権限不足を見分けるエラー。設計は
+[詳細設計 §12](design.ja.md)、段取りは[開発計画](development-plan.ja.md)。
 
 ### 独立にレビューできる単位
 
@@ -190,3 +198,4 @@ Reason: 組織の MCP サーバ（bigquery-mcp、data-toolbox-mcp、splunk-mcp �
 - **上限の既定値**は推奨値どおり（read 64 KiB / 1 MiB、一覧 1,000 / 10,000 件）
 - **試験用バケット**は AWS と GCP の両方に新しく作る
 - **Requester Pays は対象外**、構造化エラーで断る
+- **`doctor` コマンド**（2026-12-16、利用者の提案）: 設計の段では作らないとしていた。公開の直後に、KMS の許可を 1 つのバケットに絞るポリシーの書き方が問題になった。起動は資格情報が無くても成功し、S3 の 403 は理由を区別しないので、設定の誤りは最初の読み取りまで分からない。その場で確かめられるように作ると改めた

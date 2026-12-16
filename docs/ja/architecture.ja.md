@@ -1,7 +1,7 @@
 # アーキテクチャ: bucket-mcp
 
 > Date: 2026-12-15
-> Status: 承認済み（2026-12-16）
+> Status: 承認済み（2026-12-16）。`doctor`（§3.5、§4.7、§6 の 9 と 10）も同日承認
 > 上位文書: [bucket-mcp-rfp.ja.md](bucket-mcp-rfp.ja.md)
 > 下位文書: [design.ja.md](design.ja.md)、[development-plan.ja.md](development-plan.ja.md)
 > 実測の記録: [work/phase0-measurement.ja.md](work/phase0-measurement.ja.md)、[work/phase1-measurement.ja.md](work/phase1-measurement.ja.md)
@@ -23,11 +23,20 @@ bucket-mcp serve（サンドボックスの外の 1 プロセス）
      └─ save      work_dir への保存
 ```
 
+```
+運用者（自分の端末）
+   │  引数と標準出力
+   ▼
+bucket-mcp doctor
+   cmd ── serve と同じ関数で config を読み、s3store と gcsstore を作る
+   doctor ── 順に確かめ、1 件ごとに 1 行を書く ── store ──▶ Amazon S3・GCS
+```
+
 ## 2. 部品と、受け持つ RFP の項
 
 | 部品 | 受け持つ RFP の項 | 中身 |
 |---|---|---|
-| `cmd` | §2 コマンド | `serve [--config]`、`--version` |
+| `cmd` | §2 コマンド | `serve [--config]`、`doctor [--config] [URI ...]`、`--version` |
 | `internal/config` | §2 Configuration | TOML の読み取りと検査 |
 | `internal/objuri` | §2 URI での指定 | `s3://`・`gs://` の解釈と検査 |
 | `internal/store` | §2 一覧・版・stat・read・download、続きのトークン | プロバイダ共通の型、`Store` の約束、トークンの封入 |
@@ -37,6 +46,7 @@ bucket-mcp serve（サンドボックスの外の 1 プロセス）
 | `internal/save` | `download_object` | work_dir 契約、一時ファイル、上書きの扱い、sha256 |
 | `internal/toolerr` | §2 エラー | コードの定数と一覧 |
 | `internal/tools` | §2 ツール 7 本、上限、annotations、`get_usage` | ハンドラ |
+| `internal/doctor` | §2 `doctor` | 確かめる順番、結果の分類、表示 |
 
 RFP のどの項も部品を持ち、RFP に無い部品は無い。
 
@@ -67,6 +77,18 @@ RFP のどの項も部品を持ち、RFP に無い部品は無い。
 
 応答は、省いたものがあれば必ず `truncated: true` と続きの位置を持つ。続きを読んでも得られない欠け（GCS で届かなかった
 バケット）は、`unreachable` に名前を挙げる。上流の文言は応答に入れず、コードと状態だけを渡す（詳細設計 §10）。
+
+### 3.5 `doctor`
+
+約束すること:
+- `serve` と同じ config・主体・要求で確かめる。`doctor` のためだけの権限も、別の読み方も持たない
+- 分かる限りのことを 1 回で示す。片方のプロバイダや 1 つの URI の失敗で、ほかの確認を止めない
+- 指定したものを読めなければ失敗、使えないツールがあるだけなら注意、と分ける
+
+約束しないこと:
+- 権限が広すぎないこと。読めたかどうかしか分からない
+- エージェントから起動したときに同じ結果になること。MCP の登録、サンドボックス、起動元の環境（`PATH`・プロキシ）は見ない。
+  端末から流すので、`/dev/tty` を開いて入力を求める `credential_process` は、`doctor` でだけ成功しうる
 
 ## 4. 主な決定と、採らなかった案
 
@@ -132,7 +154,31 @@ work_dir の判定（pathguard）は、プロジェクトの中の `.claude` を
 上流のトークンをそのまま渡すと、別の接頭辞の続きとして使われたときに、黙って違う一覧を返しうる。ツール名・URI・区切り文字の
 指紋を一緒に封入し、違えば送る前に断る。
 
+### 4.7 設定の確認は、本物の要求で行う運用者のコマンドにする
+
+| 案 | 採らない理由 |
+|---|---|
+| `serve` の起動時に確かめる | セッションのたびに資格情報を取りに行き、`credential_process` が動く。サインインが切れているだけで、サーバごと使えなくなる |
+| MCP のツールにする | 直せるのは運用者で、エージェントではない。エージェントには、各ツールのエラーが足りない権限を伝える |
+| IAM のシミュレーションで調べる | `iam:SimulatePrincipalPolicy` など、読み取りに要らない権限を主体に足すことになる |
+| 最初の失敗で止める（bigquery-mcp の `doctor`） | 主体が 2 つあり、URI ごとに結果も違う。止めると、直しては流すのを繰り返すことになる |
+
+**KMS の見分けは `s3store` と `gcsstore` に置く。** S3 の HeadObject に要る権限は GetObject と同じ `s3:GetObject` で、`kms:Decrypt` が要るのは
+チェックサムを求めたときだけである（S3 の API の文書）。このサーバは HeadObject でチェックサムを求めない。だから、`Stat` が通り、
+暗号化が KMS で、`Open` だけが `AccessDenied` なら、まず間違いなく `kms:Decrypt` がその要求に許されていない。`read_object` と `download_object` も `Stat` の後に `Open`
+するので、`doctor` だけの判断にせず、どの経路のエラーでも同じ名前を返す。文書は「KMS の権限が無くても HEAD は通る」と直接は
+書いていないので、実装の前に実物で測る（§7）。
+
+GCS の顧客管理の鍵（CMEK）は、読む側でなく Cloud Storage のサービスエージェントが復号する。鍵が使えなくても、メタデータはほぼ
+読める（どちらも GCS の文書）。`Stat` と `Open` に要る主体の権限は同じ `storage.objects.get` なので、`Stat` の後に CMEK の中身だけが
+403 なら、主体の権限の不足と示すのは誤りである。サービスエージェントが鍵を使えないことを疑うように示す。鍵を使えないときの実物の
+応答は測っていない（Google Cloud のキーリングは消せずに残るため）。403 でなければ `upstream_error` のままになる。
+CRC32C も CMEK で暗号化される（GCS の文書）。`Stat` は CRC32C も求めるので、鍵が使えないと `Stat` 自体が拒まれるかもしれない。
+そのときは、従来どおり `storage.objects.get` の不足と示してしまう。
+
 ## 5. 外から見える振る舞い（EDR から見える面）
+
+`doctor` も、読むファイル・子プロセス・通信先は `serve` と同じで、work_dir には書かない。
 
 | 種類 | 内容 |
 |---|---|
@@ -162,6 +208,8 @@ work_dir の判定（pathguard）は、プロジェクトの中の `.claude` を
 | 6 | 成り代わりで得るトークンのスコープは `devstorage.read_only` にする。RFP の「スコープを狭めない」は ADC のもので、こちらは変えない | この API はスコープの指定が必須で、読み取りにはこれで足りる |
 | 7 | 一覧は、`max_entries` の前に大きさ（4 MiB）か要求回数で止まることがある | 応答を MCP の 1 行の上限に収める |
 | 8 | 対象外を足す（§8） | 下の一覧のとおり |
+| 9 | `doctor` コマンドを作る（v0.2.0） | §4.7 |
+| 10 | KMS の鍵で暗号化された S3 のオブジェクトで、`Stat` の後の中身だけが `AccessDenied` なら、`required_permission` を `kms:Decrypt` にする。GCS の CMEK では、サービスエージェントの鍵の権限を疑うと示す（v0.2.0） | §4.7 |
 
 ## 7. 実装の後に測った事項
 
@@ -171,7 +219,14 @@ work_dir の判定（pathguard）は、プロジェクトの中の `.claude` を
   「Access Denied」だけ。ほかの権限不足と見分けられないので、専用のコードは作らない（[実測](work/phase1-measurement.ja.md)）
 - **版・gzip・アーカイブ層・KMS の実物の応答**: 試験用バケットで確かめた（[記録](work/phase3-check.ja.md)）
 
+**まだ測っていないもの**: `s3:GetObject` はあるが `kms:Decrypt` の無い主体への、HeadObject と GetObject の応答。§4.7 の見分けは、
+HeadObject が 200、GetObject が 403 `AccessDenied` になることに拠る。あわせて、GCS で `storage.objects.list` の無い主体が、無い
+オブジェクトを指したときの応答（403 なら、S3 と同じ注意が文言に要る）。どちらも実装の前に測る。
+前者が違えば、設計を直して承認を得る。後者の結果による文言は詳細設計 §10.2 に決めてある（開発計画 Phase 5）。
+
 ## 8. 対象外
 
-RFP §3 の対象外のほか、次も作らない: 中断した download の再開、`doctor` コマンド、S3 のディレクトリバケット
+RFP §3 の対象外のほか、次も作らない: 中断した download の再開、S3 のディレクトリバケット
 （`--x-s3`）、名前が `--xa-s3`・`--op-s3` で終わるもの、アクセスポイントの ARN、GCS の論理削除されたオブジェクト、結果のキャッシュ。
+
+`doctor` では、次を作らない: 設定の修正、書き込みが拒まれることの確認、主体の名前の表示、MCP の登録とサンドボックスの設定の検査。

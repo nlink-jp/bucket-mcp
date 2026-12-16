@@ -1,7 +1,7 @@
 # Architecture: bucket-mcp
 
 > Date: 2026-12-15
-> Status: Approved (2026-12-16)
+> Status: Approved (2026-12-16). `doctor` (§3.5, §4.7, rows 9 and 10 of §6) was approved the same day
 > Parent: [bucket-mcp-rfp.md](bucket-mcp-rfp.md)
 > Children: [design.md](design.md), [development-plan.md](development-plan.md)
 > Measurements: [work/phase0-measurement.md](work/phase0-measurement.md), [work/phase1-measurement.md](work/phase1-measurement.md)
@@ -24,11 +24,20 @@ bucket-mcp serve (one process outside the sandbox)
      └─ save      writes into work_dir
 ```
 
+```
+Operator (in their own terminal)
+   │  arguments and stdout
+   ▼
+bucket-mcp doctor
+   cmd ── reads the config and makes s3store and gcsstore with the functions serve uses
+   doctor ── checks in order, one line per check ── store ──▶ Amazon S3, GCS
+```
+
 ## 2. Components and the RFP items they carry
 
 | Component | RFP item | Content |
 |---|---|---|
-| `cmd` | §2 command | `serve [--config]`, `--version` |
+| `cmd` | §2 command | `serve [--config]`, `doctor [--config] [URI ...]`, `--version` |
 | `internal/config` | §2 Configuration | Reads and checks the TOML |
 | `internal/objuri` | §2 addressing by URI | Reads and checks `s3://` and `gs://` |
 | `internal/store` | §2 list, versions, stat, read, download; continuation tokens | Shared types, the `Store` contract, token sealing |
@@ -38,6 +47,7 @@ bucket-mcp serve (one process outside the sandbox)
 | `internal/save` | `download_object` | work_dir contract, temporary file, overwrite rule, sha256 |
 | `internal/toolerr` | §2 errors | Code constants and their list |
 | `internal/tools` | §2 the seven tools, bounds, annotations, `get_usage` | Handlers |
+| `internal/doctor` | §2 `doctor` | The order of the checks, classifying results, output |
 
 Every RFP item has a component, and no component lacks an RFP item.
 
@@ -69,6 +79,19 @@ partial content never remains under the target name. By default an existing file
 A response that omitted anything always carries `truncated: true` and where to continue. Gaps that reading further cannot
 recover (GCS buckets that could not be reached) are named in `unreachable`. Upstream text is never put into a response,
 only codes and status (detailed design §10).
+
+### 3.5 `doctor`
+
+What it does:
+- Checks with the config, principal and requests of `serve`. It has no permission of its own and no other way to read
+- Shows everything it can find out in one run. A failure of one provider or one URI does not stop the other checks
+- Separates a failure (what was named cannot be read) from a note (only some tool cannot be used)
+
+What it does not do:
+- Show that permissions are not too wide. It only knows whether something could be read
+- Promise the same result when an agent starts the server. It does not look at the MCP registration, the sandbox or the
+  launching environment (`PATH`, proxy). It runs from a terminal, so a `credential_process` that opens `/dev/tty` to ask for
+  input can succeed under `doctor` only
 
 ## 4. Main decisions and the alternatives not taken
 
@@ -138,7 +161,35 @@ Passing upstream tokens through as they are could silently return a different li
 prefix. A fingerprint of the tool name, URI and delimiter is sealed in with the token, and a mismatch is refused before
 anything is sent.
 
+### 4.7 Checking the setup is an operator's command that sends real requests
+
+| Option | Why it is not taken |
+|---|---|
+| Check when `serve` starts | Every session would fetch credentials and run `credential_process`. An expired sign-in alone would make the whole server unusable |
+| Make it an MCP tool | The operator can fix the setup, the agent cannot. Each tool's error already tells the agent which permission is missing |
+| Ask IAM's simulator | The principal would need permissions that reading does not, such as `iam:SimulatePrincipalPolicy` |
+| Stop at the first failure (bigquery-mcp's `doctor`) | There are two principals, and results differ by URI. Stopping would mean fixing and rerunning over and over |
+
+**Recognizing a missing KMS permission belongs to `s3store` and `gcsstore`.** S3's HeadObject needs the same `s3:GetObject` as GetObject, and
+`kms:Decrypt` only when a checksum is asked for (S3 API documentation). This server's HeadObject does not ask for one. So when
+`Stat` succeeds, the encryption is KMS and only `Open` gets `AccessDenied`, almost certainly `kms:Decrypt` is not allowed for that
+request. `read_object` and
+`download_object` also call `Open` after `Stat`, so this is not a judgement of `doctor` alone: the error names the same
+permission on every path. The documentation does not say outright that HEAD succeeds without the KMS permission, so it is
+measured on the real service before the implementation (§7).
+
+With GCS customer-managed keys (CMEK), the Cloud Storage service agent decrypts, not the reader, and most metadata stays
+readable when the key cannot be used (both from the GCS documentation). `Stat` and `Open` need the same permission of the
+principal, `storage.objects.get`, so when only the CMEK content after `Stat` gets a 403, calling it a missing permission of the
+principal is wrong. The error points at the service agent's use of the key instead. The real answer when the key cannot be used
+has not been measured (a Google Cloud key ring cannot be deleted and would remain). If it is not a 403, it stays
+`upstream_error`. CRC32C is encrypted with the CMEK too (GCS documentation), and `Stat` asks for it, so without the key `Stat`
+itself may be refused. The error would then still name a missing `storage.objects.get`.
+
 ## 5. Externally visible behaviour (what EDR can see)
+
+`doctor` reads the same files, starts the same child processes and connects to the same destinations as `serve`, and does not
+write to a work_dir.
 
 | Kind | Content |
 |---|---|
@@ -168,6 +219,8 @@ deny the sandbox writes to them.
 | 6 | The token obtained by impersonation has the scope `devstorage.read_only`. The RFP's "never narrow the scopes" is about ADC, and that does not change | This API requires a scope, and this one is enough for reading |
 | 7 | A list can stop on size (4 MiB) or the number of requests before `max_entries` | Keeps the response within one MCP line |
 | 8 | More items are out of scope (§8) | As listed there |
+| 9 | There is a `doctor` command (v0.2.0) | §4.7 |
+| 10 | For an S3 object encrypted with a KMS key, when only the content after `Stat` gets `AccessDenied`, `required_permission` is `kms:Decrypt`. For GCS CMEK, the error points at the service agent's permission on the key (v0.2.0) | §4.7 |
 
 ## 7. Measured after the design
 
@@ -179,7 +232,16 @@ These could not be measured when this was designed. Neither answer changes the d
 - **Real responses for versions, gzip, archive classes and KMS**: checked on the test buckets
   ([record](work/phase3-check.md))
 
+**Not measured yet**: what HeadObject and GetObject answer to a principal that has `s3:GetObject` but not `kms:Decrypt`. §4.7's
+recognition rests on HeadObject answering 200 and GetObject 403 `AccessDenied`. Also, what GCS answers to a principal without
+`storage.objects.list` for an object that does not exist (if it is a 403, the message needs the same caution as S3's). Both are
+measured before the implementation; if the first is otherwise, the design is corrected and approved. What the
+message says after the second is decided in detailed design §10.2 (development plan, Phase 5).
+
 ## 8. Out of scope
 
-Besides RFP §3's list: resuming an interrupted download, a `doctor` command, S3 directory buckets (`--x-s3`), names
+Besides RFP §3's list: resuming an interrupted download, S3 directory buckets (`--x-s3`), names
 ending in `--xa-s3` or `--op-s3`, access point ARNs, GCS soft-deleted objects, and caching results.
+
+`doctor` does not: correct settings, check that writing is refused, show the principal's name, or inspect the MCP
+registration and the sandbox settings.

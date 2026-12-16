@@ -1,7 +1,7 @@
 # 開発計画: bucket-mcp
 
 > Date: 2026-12-15
-> Status: 承認済み（2026-12-16）
+> Status: 承認済み（2026-12-16）。Phase 5 も同日承認
 > 上位文書: [bucket-mcp-rfp.ja.md](bucket-mcp-rfp.ja.md)、[architecture.ja.md](architecture.ja.md)、[design.ja.md](design.ja.md)
 
 各段の終わりの条件を満たしてから次へ進む。試験は実装と同じコミットに入れ、コミットの前に `go test -race ./...` を通す。
@@ -45,7 +45,7 @@
 - 詳細設計 §11 の表がすべて試験になっていること
 - 実機の E2E が両プロバイダで通り、アーキテクチャ §7 の未測定の事項に答えが出ていること。答えが設計と違えば、文書を直して承認を得ること
 
-## Phase 4: リリース
+## Phase 4: リリース（完了、2026-12-16、v0.1.0）
 
 1. README と README.ja.md。次を含む
    - 読み取り専用の主体の作り方（AWS のポリシー、GCP の SA と成り代わり）
@@ -61,6 +61,20 @@
 
 **終わりの条件**: 公開され、`check-org.sh` が通ること。
 
+## Phase 5: doctor（v0.2.0）
+
+1. 設計（アーキテクチャ §3.5・§4.7、詳細設計 §5.3・§12）。独立検証は 1 回、直した差分にもう 1 回。それで打ち切る
+2. 実測: S3 で、`kms:Decrypt` の無い主体への HeadObject と GetObject の応答。GCS で、`storage.objects.list` の無い主体が無いオブジェクトを指したときの応答（403 なら、S3 と同じ「オブジェクトが無いこともある」を文言に足す）。S3 にバケット 2 つ・ロール・顧客管理の KMS の鍵、GCS にバケットとサービスアカウントを作る（**作る前に利用者の了承を取る**。鍵は削除の予約から消えるまで 7 日以上かかる）。結果を `docs/{ja,en}/work/` に残す。HeadObject も拒まれるなら、アーキテクチャ §4.7 を直して承認を得る
+3. `s3store` と `gcsstore` の KMS の見分けと、エラーの表の文言
+4. `s3store`・`gcsstore` の `Credentials`、`internal/doctor`、`cmd/doctor`
+5. 実機の E2E（詳細設計 §11）。GCS は、2 で作ったバケットで流す。CMEK は偽サーバの試験だけ
+6. README と README.ja.md: `doctor` の使い方（自分の端末で流す。エージェントのシェルでは正しい結果にならない。`--config` で登録したサーバには同じ `--config` を渡す）と、KMS を 1 つのバケットに絞るポリシーの例。CHANGELOG・AGENTS.md・CLAUDE.md（「標準出力は JSON-RPC 専用」を `serve` の規則と書き直す）
+7. 独立検証（実装、1 回と直した差分に 1 回）、リリース、mcp-tactics に追随が要るかの確認、試験用の資源の削除
+
+3 と 4 は独立にレビューできる。
+
+**終わりの条件**: 詳細設計 §11 の v0.2.0 の行がすべて試験になり、E2E が通り、v0.2.0 が公開され、`check-org.sh` が通ること。
+
 ## 利用者の作業が要るところ
 
 | いつ | 何を |
@@ -69,3 +83,5 @@
 | Phase 2 の終わりまで | `aws sso login`（期限切れのため） |
 | Phase 3 の 4 | 試験用のバケットと主体の作成 |
 | Phase 4 の後 | Claude Code の設定の見直し（README の設定例に照らす） |
+| Phase 5 の 1 | `doctor` の設計の承認 |
+| Phase 5 の 2 | 試験用のバケット・ロール・KMS の鍵・サービスアカウントを作ることの了承、`aws sso login` |

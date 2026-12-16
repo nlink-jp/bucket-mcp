@@ -1,7 +1,7 @@
 # Development plan: bucket-mcp
 
 > Date: 2026-12-15
-> Status: Approved (2026-12-16)
+> Status: Approved (2026-12-16). Phase 5 was approved the same day
 > Parents: [bucket-mcp-rfp.md](bucket-mcp-rfp.md), [architecture.md](architecture.md), [design.md](design.md)
 > The Japanese version is the source.
 
@@ -50,7 +50,7 @@ Steps 4 and 5 can be reviewed independently.
 - The live E2E passes on both providers and answers the unmeasured items of architecture §7. Where an answer differs
   from the design, the documents are corrected and approved
 
-## Phase 4: Release
+## Phase 4: Release (done, 2026-12-16, v0.1.0)
 
 1. README and README.ja.md, including:
    - How to create a read-only principal (an AWS policy; a GCP service account and impersonation)
@@ -71,6 +71,31 @@ Steps 4 and 5 can be reviewed independently.
 
 **Done when**: it is published and `check-org.sh` passes.
 
+## Phase 5: doctor (v0.2.0)
+
+1. Design (architecture §3.5 and §4.7, detailed design §5.3 and §12). Independent verification: one pass, and one more over
+   the fix diff. It stops there
+2. Measure: in S3, what HeadObject and GetObject answer to a principal without `kms:Decrypt`; in GCS, what a principal
+   without `storage.objects.list` is told about an object that does not exist (if it is a 403, the message also says, as S3's
+   does, that the object may not exist). Two buckets, a role and a customer-managed KMS key in S3, and a bucket and a service
+   account in GCS, are created (**after the operator's consent**; a key disappears no sooner than 7 days after its
+   deletion is scheduled). The result goes to `docs/{ja,en}/work/`. If HeadObject is refused too, architecture §4.7 is
+   corrected and approved
+3. Recognizing KMS in `s3store` and `gcsstore`, and the text of the error table
+4. `Credentials` in `s3store` and `gcsstore`, `internal/doctor`, `cmd/doctor`
+5. Live E2E (detailed design §11). GCS uses the bucket made in step 2. CMEK is tested only with the fake server
+6. README and README.ja.md: how to use `doctor` (in one's own terminal; an agent's shell does not give a true result; a server
+   registered with `--config` needs the same `--config`), and an
+   example policy that limits KMS to one bucket. CHANGELOG, AGENTS.md, CLAUDE.md ("stdout is the JSON-RPC channel" becomes a
+   rule about `serve`)
+7. Independent verification (of the implementation: one pass, and one over the fix diff), release, checking whether
+   mcp-tactics has to follow, deleting the test resources
+
+Steps 3 and 4 can be reviewed independently.
+
+**Done when**: every v0.2.0 row of detailed design §11 is a test, the E2E passes, v0.2.0 is published and `check-org.sh`
+passes.
+
 ## Where the operator's work is needed
 
 | When | What |
@@ -79,3 +104,5 @@ Steps 4 and 5 can be reviewed independently.
 | Before the end of Phase 2 | `aws sso login` (the session has expired) |
 | Phase 3, step 4 | Creating the test buckets and principals |
 | After Phase 4 | Reviewing the Claude Code settings against the README's example |
+| Phase 5, step 1 | Approval of `doctor`'s design |
+| Phase 5, step 2 | Consent to creating the test buckets, role, KMS key and service account; `aws sso login` |
