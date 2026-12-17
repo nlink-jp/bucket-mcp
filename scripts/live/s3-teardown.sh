@@ -30,6 +30,12 @@ there() {
 
 for b in "$name" "$name-other"; do
 	if ! there s3 s3api head-bucket --bucket "$b"; then continue; fi
+	# The key with a control character cannot be in the XML of that request.
+	odd="many/control$(printf '\001\nx')"
+	for v in $(s3 s3api list-object-versions --bucket "$b" --prefix many/control --output text \
+		--query '[Versions, DeleteMarkers][] | [?Key].VersionId'); do
+		s3 s3api delete-object --bucket "$b" --key "$odd" --version-id "$v" >/dev/null
+	done
 	# One request deletes up to 1,000 versions.
 	while :; do
 		objects=$(s3 s3api list-object-versions --bucket "$b" --max-items 900 --output json \
