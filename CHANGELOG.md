@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 
 - `download_objects` stores the objects of a prefix, or of a range of keys, in one
