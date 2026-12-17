@@ -98,8 +98,8 @@ They are named 000001-<end of the key>, in the order of the keys, so sorting
 the names sorts logs by time. Characters other than A-Z a-z 0-9 . _ - = @ +
 become _. The index, batch-….jsonl beside the folder, has one JSON line per
 object: file, key, size, updated, etag, generation (GCS) and sha256. Nothing is
-decompressed or joined; for a folder of gzip files: cd <folder> && gzip -dc *
-(with the folder's path before the *, the command can get too long).
+decompressed or joined. To read a folder of gzip files in order, however many:
+cd <folder> && printf '%%s\0' * | xargs -0 gzip -dc
 
 A call stops, with truncated true and the reason in stopped_by, at:
 - max_objects or max_bytes: the limits below

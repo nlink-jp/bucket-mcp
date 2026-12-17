@@ -87,8 +87,8 @@ func (s *shelf) List(ctx context.Context, q store.ListQuery) (store.Page, error)
 }
 
 func (s *shelf) Open(ctx context.Context, r store.Ref, p store.Pin, rng *store.Range) (io.ReadCloser, error) {
-	i, ok := slices.BinarySearchFunc(s.entries, r.Key, func(e store.Entry, k string) int { return strings.Compare(e.Key, k) })
-	if !ok || rng != nil || p == (store.Pin{}) {
+	i := slices.IndexFunc(s.entries, func(e store.Entry) bool { return e.Key == r.Key }) // they may be out of order
+	if i < 0 || rng != nil || p == (store.Pin{}) {
 		return nil, fail("bad_call")
 	}
 	e := s.entries[i]
@@ -834,20 +834,23 @@ func TestWhenTheSinkFails(t *testing.T) {
 	})
 }
 
-// A panic in a fetch stops the call, not the server.
+// A panic in a fetch comes out of Run, where the server keeps it to the call,
+// after everything was deleted.
 func TestAPanicStaysInTheCall(t *testing.T) {
-	s := &shelf{entries: numbered(5), open: func(_ context.Context, e store.Entry, _ store.Pin, _ int) error {
+	s := &shelf{entries: numbered(50), open: func(_ context.Context, e store.Entry, _ store.Pin, _ int) error {
 		if e.Key == "p/00002" {
-			panic("MARK")
+			panic("ours")
 		}
 		return nil
 	}}
 	m := &memory{}
-	r, err := Run(context.Background(), s, m, Query{}, wide)
-	if err != nil || r.Stopped != StoppedError || r.Err.Code != toolerr.CodeInternalError || strings.Contains(r.Err.Message, "MARK") || r.Last != "p/00001" {
-		t.Errorf("%v, %+v", err, r)
-	}
-	check(t, s, m, Query{}, r)
+	defer func() {
+		if v := recover(); v != "ours" || !m.discarded || m.index != nil || s.now > 1 { // the one that panicked did not release
+			t.Errorf("%v, discarded %v, %d running", v, m.discarded, s.now)
+		}
+	}()
+	_, _ = Run(context.Background(), s, m, Query{}, wide)
+	t.Error("Run returned")
 }
 
 // anywhere is a work directory that nothing speaks against.

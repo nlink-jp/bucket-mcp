@@ -100,7 +100,8 @@ type item struct {
 	started time.Time
 	// After it ended: undone says that it counts as not handled, for this
 	// reason, and everything after it too.
-	undone string
+	undone   string
+	panicked any
 }
 
 type run struct {
@@ -120,6 +121,7 @@ type run struct {
 	begunSum int64
 	failures int
 	halted   bool // an object met what stops the call
+	panicked any  // what a fetch panicked with
 	// explained is whether an access_denied was looked into already.
 	explained atomic.Bool
 }
@@ -137,6 +139,12 @@ func Run(ctx context.Context, s store.Store, dst Sink, q Query, l Limits) (Resul
 	}
 	for r.inFlight > 0 {
 		r.settle(<-r.done)
+	}
+	if r.panicked != nil {
+		// Here it is within reach of the server's guard, which logs it and keeps
+		// it to this call; in the fetch's own goroutine it would end the server.
+		_ = dst.Discard()
+		panic(r.panicked)
 	}
 	if c := store.Cancelled(ctx); c != nil {
 		return Result{}, r.discard(c)
@@ -236,11 +244,7 @@ func (r *run) take(e store.Entry) string {
 	r.inFlight, r.bytes = r.inFlight+1, r.bytes+e.Size
 	go func() {
 		defer func() {
-			// Out of reach of the server's own guard, which keeps a panic to
-			// one call.
-			if recover() != nil {
-				it.File, it.SHA256, it.Err = "", "", toolError(errors.New("panic"))
-			}
+			it.panicked = recover()
 			r.done <- it
 		}()
 		it.File, it.SHA256, it.Err = r.fetch(n, e)
@@ -251,6 +255,10 @@ func (r *run) take(e store.Entry) string {
 // settle books an object whose fetch ended.
 func (r *run) settle(it *item) {
 	r.inFlight, r.bytes = r.inFlight-1, r.bytes-it.Size
+	if it.panicked != nil {
+		r.panicked, r.halted = it.panicked, true
+		return
+	}
 	if it.Err == nil {
 		return
 	}
