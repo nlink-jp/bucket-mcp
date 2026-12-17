@@ -138,7 +138,7 @@ What both providers' `List` promises:
 3. If no region is found anywhere, `us-east-1` is the starting point for queries
 4. The loaded config's `Credentials` is wrapped in our own type, which marks every error coming out of it. The SDK returns credential failures as untyped errors whose text includes `credential_process` stdout (measured), and an AssumeRole failure holds an STS API error inside. Checking the mark first keeps it from being mistaken for an S3 `access_denied`, and keeps the text from leaking. A failure of `LoadDefaultConfig` itself (a wrong profile name, a missing `source_profile` or `ca_bundle` file and so on) gets the same mark and becomes `auth_error` (`details.reason: "profile_invalid"`)
 5. Fetching is cut off after 90 seconds in total, retries included, as `upstream_error`. v0.3.0: the 90 seconds count from when that fetch began, not from each call. The SDK has all calls wait for one fetch, which goes on when those waiting have gone, so `download_objects`, which ends after 50 seconds, would never reach 90 of its own and would wait for a hanging fetch for ever. The limit is ours because the SDK's `credential_process` limit (one minute) does not work when a grandchild holds the output
-6. After an `auth_error` or a cut-off, the loaded config is discarded and read again on the next call. Otherwise the next call would wait for the same stuck fetch (measured). After `aws sso login`, the server does not need a restart
+6. After an `auth_error` or a cut-off (also when no call was waiting at that moment), the loaded config is discarded and read again on the next call. Otherwise the next call would wait for the same stuck fetch (measured). After `aws sso login`, the server does not need a restart
 
 ### 5.2 Region
 
@@ -678,6 +678,7 @@ What has been handled is always an unbroken run from the beginning of the list. 
 | An object's `auth_error`, or `upstream_error` with `details.stage: "credentials"` (getting credentials failed, which is no object's fault; takes precedence over the first row) | **Stop**. It and everything after it in key order are treated as not handled |
 | An object's `write_failed`, and any code not in this table (`file_exists`, `work_dir_denied` and so on) | Same |
 | A list failure | **Stop** (`error`). What was handled stays |
+| A panic in a fetch | Wait for what was started, delete everything written, then panic again in the goroutine that called `Run`. Left in the fetch's own goroutine it would end the server; there it is handled as in any other tool (logged, and only that call fails) |
 | The index cannot be written | Delete everything written; the tool's error `write_failed` |
 | The caller cancels | Delete everything written; `cancelled` |
 

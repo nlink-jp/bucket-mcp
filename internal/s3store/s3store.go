@@ -63,7 +63,10 @@ func (s *Store) session(ctx context.Context) (*session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cur != nil {
-		return s.cur, nil
+		if m, ok := s.cur.cfg.Credentials.(*marked); !ok || m.usable() {
+			return s.cur, nil
+		}
+		s.cur = nil
 	}
 	cfg, err := s.load(ctx)
 	if err != nil {

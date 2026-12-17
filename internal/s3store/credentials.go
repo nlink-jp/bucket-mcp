@@ -84,53 +84,70 @@ func (e *credentialError) Error() string { return "getting credentials failed" }
 
 // marked is the profile's credentials with a time limit and marked errors.
 //
-// The SDK fetches once for all calls, and goes on when the call that asked
-// ends. So the limit counts from when the fetch began, not from each call: a
-// caller that always gives up sooner would otherwise wait for the same hanging
-// fetch for ever.
+// All calls wait for one fetch, which goes on when they leave, as the SDK's own
+// does. So the limit is the fetch's and not a call's: a caller that always gives
+// up sooner would otherwise wait for the same hanging fetch for ever.
 type marked struct {
-	src   aws.CredentialsProvider
+	src   aws.CredentialsProvider // the SDK's cache
 	limit time.Duration
 
-	mu    sync.Mutex
-	since time.Time // when the fetch began that no call has seen the end of
+	mu  sync.Mutex
+	cur *fetch // under way, nil when there is none
+	// stuck is set when a fetch was cut off. The SDK still waits for it, so
+	// nothing more comes from src.
+	stuck bool
 }
 
-// began is when the fetch under way began, which is now if there is none.
-func (m *marked) began() time.Time {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.since.IsZero() {
-		m.since = time.Now()
-	}
-	return m.since
-}
-
-func (m *marked) ended() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.since = time.Time{}
+type fetch struct {
+	done  chan struct{}
+	creds aws.Credentials
+	err   *credentialError // nil when creds are good
 }
 
 func (m *marked) Retrieve(ctx context.Context) (aws.Credentials, error) {
-	lctx, cancel := context.WithDeadline(ctx, m.began().Add(m.limit))
-	defer cancel()
-	// The SDK's cache: it returns when lctx ends, and has at once what a fetch
-	// brought after its call had ended.
-	creds, err := m.src.Retrieve(lctx)
-	if err == nil || lctx.Err() == nil {
-		m.ended()
+	m.mu.Lock()
+	f := m.cur
+	if f == nil {
+		f = &fetch{done: make(chan struct{})}
+		m.cur = f
+		go m.fetch(context.WithoutCancel(ctx), f)
 	}
-	if err == nil {
-		return creds, nil
-	}
-	if ctx.Err() != nil {
+	m.mu.Unlock()
+	select {
+	case <-f.done:
+		if f.err != nil {
+			return aws.Credentials{}, f.err
+		}
+		return f.creds, nil
+	case <-ctx.Done():
 		return aws.Credentials{}, &credentialError{te: mcptool.NewError(toolerr.CodeCancelled, "the call was cancelled")}
 	}
-	if lctx.Err() != nil {
-		return aws.Credentials{}, &credentialError{te: stage("getting AWS credentials took too long"), cut: true}
+}
+
+func (m *marked) fetch(ctx context.Context, f *fetch) {
+	ctx, cancel := context.WithTimeout(ctx, m.limit)
+	defer cancel()
+	creds, err := m.src.Retrieve(ctx) // returns when ctx ends
+	switch {
+	case err == nil:
+		f.creds = creds
+	case ctx.Err() != nil:
+		f.err = &credentialError{te: stage("getting AWS credentials took too long"), cut: true}
+	default:
+		f.err = &credentialError{te: judge(err)}
 	}
-	return aws.Credentials{}, &credentialError{te: judge(err)}
+	m.mu.Lock()
+	m.cur, m.stuck = nil, m.stuck || f.err != nil && f.err.cut
+	m.mu.Unlock()
+	close(f.done)
+}
+
+// usable is false when a fetch was cut off, which every call may have left
+// before.
+func (m *marked) usable() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.stuck
 }
 
 func stage(msg string) *mcptool.Error {

@@ -352,14 +352,20 @@ type slowSource struct {
 	take func(n int) time.Duration
 	// lasts is how long what it gives is good for; 0 for ever.
 	lasts time.Duration
+	// fails is how many fail, from the first.
+	fails int
 }
 
 func (s *slowSource) Retrieve(context.Context) (aws.Credentials, error) {
 	s.mu.Lock()
 	s.n++
-	d := s.take(s.n)
+	n := s.n
+	d := s.take(n)
 	s.mu.Unlock()
 	time.Sleep(d) // like a process that does not hear ctx
+	if n <= s.fails {
+		return aws.Credentials{}, errors.New("MARK")
+	}
 	return aws.Credentials{AccessKeyID: "GOOD", SecretAccessKey: "x", CanExpire: s.lasts > 0, Expires: time.Now().Add(s.lasts)}, nil
 }
 
@@ -428,6 +434,61 @@ func TestTheLimitCountsFromTheFetch(t *testing.T) {
 			}
 			time.Sleep(10 * time.Minute)
 		}
+	})
+
+	// A fetch that ended while nobody waited takes nothing from the next one,
+	// whatever came of it.
+	for name, c := range map[string]struct {
+		first, pause time.Duration
+		src          *slowSource
+		fetches      int
+	}{
+		"it failed": {50 * time.Second, 10 * time.Minute, &slowSource{take: func(n int) time.Duration { return 55 * time.Second / time.Duration(n*n) }, fails: 1}, 2},
+		"it failed just now, and the next takes 45 seconds": {50 * time.Second, 20 * time.Second, &slowSource{take: func(n int) time.Duration { return time.Duration(65-10*n) * time.Second }, fails: 1}, 2},
+		"it has run out since":                              {time.Second, 2 * time.Hour, &slowSource{take: func(int) time.Duration { return 2 * time.Second }, lasts: time.Hour}, 2},
+		"it was cut off":                                    {50 * time.Second, 10 * time.Minute, &slowSource{take: func(n int) time.Duration { return time.Hour / time.Duration(n*n*n*n*n*n*n) }}, 2},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			s := setUp(c.src)
+			limit(s, 90*time.Second)
+			if err := call(s, c.first); code(err) != toolerr.CodeCancelled {
+				t.Errorf("%s: %v", name, err)
+			}
+			time.Sleep(c.pause)
+			if err := call(s, 50*time.Second); err != nil || c.src.n != c.fetches {
+				t.Errorf("%s: %v, %d fetches", name, err, c.src.n)
+			}
+			time.Sleep(2 * time.Hour)
+		})
+	}
+
+	// Many calls at a time, each leaving after 50 seconds, share one fetch, and
+	// are through once it was cut off.
+	hangs = &slowSource{take: func(n int) time.Duration {
+		if n == 1 {
+			return time.Hour
+		}
+		return time.Second
+	}}
+	synctest.Test(t, func(t *testing.T) {
+		s := setUp(hangs)
+		start := time.Now()
+		var wg sync.WaitGroup
+		for i := range 200 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				time.Sleep(time.Duration(i) * time.Second)
+				if err := call(s, 50*time.Second); err != nil && time.Since(start) > 90*time.Second {
+					t.Errorf("call %d: %v after %v", i, err, time.Since(start))
+				}
+			}()
+		}
+		wg.Wait()
+		if hangs.n != 2 {
+			t.Errorf("%d fetches", hangs.n)
+		}
+		time.Sleep(time.Hour)
 	})
 
 	// It ended while nobody waited, and the next call comes long after.
