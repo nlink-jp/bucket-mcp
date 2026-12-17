@@ -1,7 +1,7 @@
 # 開発計画: bucket-mcp
 
 > Date: 2026-12-15
-> Status: 承認済み（2026-12-16）。Phase 5 も同日承認
+> Status: 承認済み（2026-12-16）。Phase 5 も同日承認。Phase 6 は 2026-12-18 に承認
 > 上位文書: [bucket-mcp-rfp.ja.md](bucket-mcp-rfp.ja.md)、[architecture.ja.md](architecture.ja.md)、[design.ja.md](design.ja.md)
 
 各段の終わりの条件を満たしてから次へ進む。試験は実装と同じコミットに入れ、コミットの前に `go test -race ./...` を通す。
@@ -75,6 +75,24 @@
 
 **終わりの条件**: 詳細設計 §11 の v0.2.0 の行がすべて試験になり、E2E が通り、v0.2.0 が公開され、`check-org.sh` が通ること。
 
+## Phase 6: まとめて取る（v0.3.0）
+
+1. 設計（アーキテクチャ §3.6・§4.8〜§4.11、詳細設計 §3・§4・§7・§9.3・§13）。独立検証は、RFP と組織の記録に照らして 1 回、直した差分にもう 1 回。それで打ち切る（2026-12-18 に 2 回とも済み）
+2. 実測: GCS の `startOffset`・`endOffset` の実物の動き（境目のキー、途中までのキー、続きのトークンとの併用）と、一覧の `crc32c`・`kmsKeyName`。S3 と GCS に試験用のバケットと読み取り専用の主体を作る（`scripts/live`。**作る前に利用者の了承を取る**）。結果は [work/phase6-measurement.ja.md](work/phase6-measurement.ja.md) に足す。設計と違えば、文書を直して承認を得る
+3. キーの範囲: `objuri`、`store`、両プロバイダの `List`、`list_objects` の引数と説明文
+4. `save` のフォルダと索引（§9.3）
+5. `internal/batch` と `download_objects`、config の 2 つの上限、`get_usage`
+6. 実機の E2E: 小さいオブジェクト 1,200 件（階層の違う同名、特殊な文字のキー、フォルダのオブジェクト、0 バイト、64 MiB を超える 1 件、S3 のアーカイブ層の 1 件を含む）を両プロバイダに置き、範囲の一覧とまとめ取りを、aws CLI と gcloud storage の一覧・大きさ・sha256 と突き合わせる。Claude Code と nagent から、CloudFront のログ 1 日分を取る
+7. README と README.ja.md（使い方の例、フォルダと索引の形、強制終了で残りうるもの、`download_objects` を確認なしで許すかの判断材料、nagent の `call_timeout_sec` を 60 秒より短くしないこと）。CHANGELOG・AGENTS.md・`config.example.toml`
+8. 独立検証（実装、詳細設計に照らして 1 回と、直した差分に 1 回）、リリース、mcp-tactics に追随が要るかの確認、試験用の資源の削除
+
+3 と 4 は独立にレビューできる。
+
+**終わりの条件**:
+- 詳細設計 §11 の v0.3.0 の行がすべて試験になり、E2E が両プロバイダで通ること
+- 小さいオブジェクト 1,000 件が 1 回の呼び出しで、10 秒以内に保存されること（東京リージョンの S3、手元の回線）
+- v0.3.0 が公開され、`check-org.sh` が通ること
+
 ## 利用者の作業が要るところ
 
 | いつ | 何を |
@@ -85,3 +103,5 @@
 | Phase 4 の後 | Claude Code の設定の見直し（README の設定例に照らす） |
 | Phase 5 の 1 | `doctor` の設計の承認 |
 | Phase 5 の 2 | 試験用のバケット・ロール・KMS の鍵・サービスアカウントを作ることの了承、`aws sso login` |
+| Phase 6 の 1 | まとめ取りの設計の承認 |
+| Phase 6 の 2 | 試験用のバケットと主体を作ることの了承、`aws sso login`、GCP の ADC |

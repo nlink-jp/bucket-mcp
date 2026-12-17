@@ -1,7 +1,7 @@
 # RFP: bucket-mcp
 
 > Generated: 2026-12-15
-> Status: 承認済み（2026-12-16。設計で変えた点を反映: [architecture.ja.md](architecture.ja.md) §6）。`doctor` の追加（v0.2.0）も同日承認
+> Status: 承認済み（2026-12-16。設計で変えた点を反映: [architecture.ja.md](architecture.ja.md) §6）。`doctor` の追加（v0.2.0）も同日承認。「v0.3.0」と書いた所は 2026-12-18 に承認
 
 ## 1. Problem Statement
 
@@ -29,11 +29,12 @@ MCP サーバ（stdio）。コマンドは `bucket-mcp serve [--config <path>]`�
 | ツール | 内容 |
 |---|---|
 | `list_buckets` | 設定したプロバイダのバケット一覧（`provider` で `s3` / `gcs` を選ぶ）。件数の上限と続きのトークンを持つ |
-| `list_objects` | 接頭辞・区切り文字（既定 `/`）・続きのトークン。共通接頭辞（ディレクトリ相当）とオブジェクト（キー、サイズ、更新日時、ETag/generation、ストレージクラス）を返す |
+| `list_objects` | 接頭辞・区切り文字（既定 `/`）・続きのトークン。共通接頭辞（ディレクトリ相当）とオブジェクト（キー、サイズ、更新日時、ETag/generation、ストレージクラス）を返す。v0.3.0: キーの範囲（`key_after`・`key_before`）でも絞れる |
 | `list_object_versions` | 版の一覧（S3 の versionId と削除マーカー、GCS の generation と非現行版） |
 | `stat_object` | 1 オブジェクトのメタデータ（サイズ、更新日時、Content-Type、Content-Encoding、ETag/generation、ストレージクラス、暗号化の種類、ユーザーメタデータ） |
 | `read_object` | テキストの中身を応答で返す。`offset` と `max_bytes` で範囲を指定 |
 | `download_object` | オブジェクトを work_dir 配下のファイルに保存し、パス・サイズ・sha256 を返す |
+| `download_objects`（v0.3.0） | 接頭辞とキーの範囲に入るオブジェクトを、1 回の呼び出しで work_dir 配下の新しいフォルダにまとめて保存し、件数・合計サイズ・失敗・索引のパスを返す |
 | `get_usage` | ツールの参照、エラーコード表、回復の手順 |
 
 `stat_object` / `read_object` / `download_object` は任意の `version` 引数で古い版を指定できる。
@@ -51,9 +52,16 @@ MCP サーバ（stdio）。コマンドは `bucket-mcp serve [--config <path>]`�
   - 1 オブジェクトの上限は既定 1 GiB（config で変更可）。超えるものは取得前に断る
   - 保存先に同名のファイルがあれば断る。`overwrite: true` のときだけ置き換える
   - 書き込みは一時ファイルに書いてから名前を変える（途中で失敗しても半端なファイルを残さない）
+- **キーの範囲**（v0.3.0、`list_objects` と `download_objects`）: `key_after` より後で `key_before` より前のキーだけを対象にする。ログのようにキーが日時の順に並ぶものを、期間で絞るためである。オブジェクトの更新日時では絞らない
+- **`download_objects`**（v0.3.0）
+  - 保存先は `<work_dir>/bucket-mcp/` の中に、呼び出しごとに新しく作るフォルダ。名前は、フォルダもファイルもサーバが決める。元のキーとの対応は索引のファイルに書く
+  - 1 回の上限は既定 10,000 件・1 GiB（config で変更可）と、40 秒。上限に当たったら `truncated: true` と `continuation_token` を返し、続きは次の呼び出しで取る
+  - 1 件のオブジェクトの失敗でほかを止めない。失敗の件数と、最初の 20 件のキーとコードを返し、全部は索引に書く。どのオブジェクトのせいでもない失敗（資格情報、ローカルの書き込み）と、失敗が 100 件に達したときは止め、続きから取れるようにする
+  - 中身の無い「フォルダ」のオブジェクト（キーが `/` で終わる 0 バイト）は保存せず、件数だけ返す
+  - 64 MiB を超えるオブジェクトは取らずに失敗として挙げ、`download_object` へ案内する
 - **エラー**: mcptool の構造化エラー `{code, message, details}`。`retryable` な一過性の失敗はサーバ内で有界に再試行する
 - **オブジェクトの中身は第三者のデータ**として扱い、instructions と get_usage にそう明記する
-- ツールの annotations: 一覧・stat・read は `readOnlyHint: true`。`download_object` はローカルにファイルを書くので `readOnlyHint: false`、`destructiveHint: false`（既定では上書きしない）
+- ツールの annotations: 一覧・stat・read は `readOnlyHint: true`。`download_object`（v0.3.0 では `download_objects` も）はローカルにファイルを書くので `readOnlyHint: false`、`destructiveHint: false`（既定では上書きしない）
 
 ### Configuration
 
@@ -63,7 +71,7 @@ MCP サーバ（stdio）。コマンドは `bucket-mcp serve [--config <path>]`�
 - `[aws]`: `profile`（`~/.aws/config` のプロファイル名）。SSO・AssumeRole・`credential_process` はそのプロファイルの定義どおりに解決する。`AWS_*` の環境変数と EC2 のメタデータは使わない。`credential_source` で元の資格情報を取る AssumeRole は動かない。`region` は任意
 - `[gcp]`: ADC を使う。受け付けるのは `authorized_user` だけで、`GOOGLE_APPLICATION_CREDENTIALS` と GCE のメタデータは使わない。`impersonate_service_account`（任意）を書くと、ADC の主体からその SA の短期トークン（スコープは `devstorage.read_only`）を得て使う。`project` は `list_buckets` だけに使う。quota project は送らない（送ると、そのプロジェクトに課金される）ので、ADC に残った `quota_project_id` にも依存しない
 - `[aws]` と `[gcp]` は片方だけでもよい。書いていないプロバイダの URI は構造化エラーで断る
-- 上限値（`read_max_bytes` の既定と上限、一覧の件数の既定と上限、`download_max_bytes`）
+- 上限値（`read_max_bytes` の既定と上限、一覧の件数の既定と上限、`download_max_bytes`。v0.3.0: `batch_max_objects`・`batch_max_bytes`）
 
 config にはプロジェクト ID やプロファイル名など環境固有の値が入るので、リポジトリには例（example）だけを置く。
 
@@ -96,6 +104,7 @@ config にはプロジェクト ID やプロファイル名など環境固有の
   - ADC のスコープの縮小
   - サーバ側のスピル（結果をファイルに落とす仕組み）。応答の上限と計上で扱う
   - 中断した download の再開、S3 のディレクトリバケットとアクセスポイントの ARN、GCS の論理削除されたオブジェクト、結果のキャッシュ
+  - v0.3.0: 更新日時や中身での絞り込み、古い版のまとめ取り、キーを並べて渡すまとめ取り、取ったファイルの結合と展開、裏で続く download（後から結果を尋ねる形）
 
 ## 4. Development Plan
 
@@ -140,6 +149,10 @@ mcp-tactics の追随、knowledge への還元。
 
 設定と権限を確かめる `doctor` コマンドと、KMS の権限不足を見分けるエラー。設計は
 [詳細設計 §12](design.ja.md)、段取りは[開発計画](development-plan.ja.md)。
+
+### Phase 6: まとめて取る（v0.3.0）
+
+`download_objects` と、キーの範囲。設計は[詳細設計 §13](design.ja.md)、段取りは[開発計画](development-plan.ja.md)。
 
 ### 独立にレビューできる単位
 
@@ -199,3 +212,4 @@ Reason: 組織の MCP サーバ（bigquery-mcp、data-toolbox-mcp、splunk-mcp �
 - **試験用バケット**は AWS と GCP の両方に新しく作る
 - **Requester Pays は対象外**、構造化エラーで断る
 - **`doctor` コマンド**（2026-12-16、利用者の提案）: 設計の段では作らないとしていた。公開の直後に、KMS の許可を 1 つのバケットに絞るポリシーの書き方が問題になった。起動は資格情報が無くても成功し、S3 の 403 は理由を区別しないので、設定の誤りは最初の読み取りまで分からない。その場で確かめられるように作ると改めた
+- **まとめて取る `download_objects`**（2026-12-18、利用者の指摘。v0.3.0）: CloudFront のログのようにファイル数が多いものを期間で取ると、非常に時間がかかった。測ると、S3 の処理は 1 件 0.2 秒で、残りの約 30 秒は呼び出しのたびに要るモデルの生成と承認の審査だった（[実測](work/phase6-measurement.ja.md)）。呼び出しの回数を減らす以外に縮める手段が無いので、サーバの中でまとめて取る

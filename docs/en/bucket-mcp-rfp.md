@@ -1,7 +1,7 @@
 # RFP: bucket-mcp
 
 > Generated: 2026-12-15
-> Status: Approved (2026-12-16; reflects the changes made in design: [architecture.md](architecture.md) §6). The addition of `doctor` (v0.2.0) was approved the same day
+> Status: Approved (2026-12-16; reflects the changes made in design: [architecture.md](architecture.md) §6). The addition of `doctor` (v0.2.0) was approved the same day. What is marked "v0.3.0" was approved on 2026-12-18
 
 ## 1. Problem Statement
 
@@ -31,11 +31,12 @@ Objects are addressed by URI: `s3://<bucket>/<key>`, `gs://<bucket>/<key>`. Tool
 | Tool | Purpose |
 |---|---|
 | `list_buckets` | Buckets of a configured provider (`provider`: `s3` / `gcs`), with an entry limit and a continuation token |
-| `list_objects` | Prefix, delimiter (default `/`), continuation token. Returns common prefixes (directory-like) and objects (key, size, last modified, ETag/generation, storage class) |
+| `list_objects` | Prefix, delimiter (default `/`), continuation token. Returns common prefixes (directory-like) and objects (key, size, last modified, ETag/generation, storage class). v0.3.0: can also be narrowed by a key range (`key_after`, `key_before`) |
 | `list_object_versions` | Versions (S3 versionId and delete markers, GCS generations and noncurrent versions) |
 | `stat_object` | Metadata of one object (size, last modified, Content-Type, Content-Encoding, ETag/generation, storage class, encryption type, user metadata) |
 | `read_object` | Returns text content in the response, ranged by `offset` and `max_bytes` |
 | `download_object` | Saves an object to a file under work_dir; returns path, size and sha256 |
+| `download_objects` (v0.3.0) | In one call, saves the objects under a prefix and within a key range into a new folder under work_dir; returns counts, total size, failures and the path of an index |
 | `get_usage` | Tool reference, error code table, recovery steps |
 
 `stat_object` / `read_object` / `download_object` take an optional `version` argument to address an older version.
@@ -53,9 +54,16 @@ Objects are addressed by URI: `s3://<bucket>/<key>`, `gs://<bucket>/<key>`. Tool
   - Per-object limit defaults to 1 GiB (configurable); larger objects are refused before fetching
   - An existing file of the same name is refused; replaced only with `overwrite: true`
   - Written to a temporary file and renamed into place (a failure never leaves a partial file)
+- **Key range** (v0.3.0, `list_objects` and `download_objects`): only keys that sort after `key_after` and before `key_before`. It narrows by period what has keys in time order, such as logs. Nothing is narrowed by last-modified time
+- **`download_objects`** (v0.3.0)
+  - The destination is a folder made anew for each call inside `<work_dir>/bucket-mcp/`. The server names the folder and the files; an index file maps them to the original keys
+  - One call is bounded by 10,000 objects and 1 GiB (both configurable) and by 40 seconds. On hitting a bound it returns `truncated: true` and a `continuation_token`, and the next call takes the rest
+  - One object's failure does not stop the others. The number of failures and the keys and codes of the first 20 are returned; the index has them all. A failure that is no object's fault (credentials, local writes) and reaching 100 failures do stop the call, and the rest can still be continued
+  - Empty "folder" objects (a key ending in `/`, 0 bytes) are not saved, only counted
+  - An object above 64 MiB is not fetched; it is listed as a failure that points at `download_object`
 - **Errors**: mcptool structured errors `{code, message, details}`; transient `retryable` failures are retried a bounded number of times inside the server
 - **Object contents are third-party data**, stated as such in the instructions and get_usage
-- Tool annotations: list, stat and read are `readOnlyHint: true`; `download_object` writes a local file, so `readOnlyHint: false`, `destructiveHint: false` (no overwrite by default)
+- Tool annotations: list, stat and read are `readOnlyHint: true`; `download_object` (and, in v0.3.0, `download_objects`) writes local files, so `readOnlyHint: false`, `destructiveHint: false` (no overwrite by default)
 
 ### Configuration
 
@@ -65,7 +73,7 @@ each account is registered as a separate instance (one instance = one S3 princip
 - `[aws]`: `profile` (a profile name in `~/.aws/config`). SSO, AssumeRole and `credential_process` resolve as that profile defines them. `AWS_*` environment variables and EC2 metadata are not used. AssumeRole that takes its source credentials from `credential_source` does not work. `region` optional
 - `[gcp]`: uses ADC. Only `authorized_user` is accepted; `GOOGLE_APPLICATION_CREDENTIALS` and GCE metadata are not used. Optional `impersonate_service_account` makes the server obtain that service account's short-lived token (scope `devstorage.read_only`) from the ADC principal. `project` is used only for `list_buckets`. No quota project is sent (sending one charges that project), so nothing depends on a `quota_project_id` left in ADC either
 - Either `[aws]` or `[gcp]` alone is fine; a URI for an unconfigured provider is refused with a structured error
-- Bounds (`read_max_bytes` default and maximum, list count default and maximum, `download_max_bytes`)
+- Bounds (`read_max_bytes` default and maximum, list count default and maximum, `download_max_bytes`; v0.3.0: `batch_max_objects`, `batch_max_bytes`)
 
 The config holds environment-specific values such as project IDs and profile names, so the repository carries only an example.
 
@@ -98,6 +106,7 @@ The config holds environment-specific values such as project IDs and profile nam
   - Narrowing ADC scopes
   - Server-side spill (writing results to files); handled by response bounds and accounting
   - Resuming an interrupted download, S3 directory buckets and access point ARNs, GCS soft-deleted objects, and caching results
+  - v0.3.0: narrowing by last-modified time or content, saving many old versions, saving a given list of keys, joining or decompressing what was saved, and downloads that go on in the background (asking for the result later)
 
 ## 4. Development Plan
 
@@ -144,6 +153,11 @@ util-series, org profile, mcp-tactics update, knowledge feedback.
 
 The `doctor` command, which checks the settings and permissions, and an error that recognizes a missing KMS permission.
 The design is [detailed design §12](design.md); the steps are in the [development plan](development-plan.md).
+
+### Phase 6: Storing many objects (v0.3.0)
+
+`download_objects` and the key range. The design is [detailed design §13](design.md); the steps are in the
+[development plan](development-plan.md).
 
 ### Independently reviewable units
 
@@ -203,3 +217,4 @@ interactive CLI client for one service (cli-series) nor a security-investigation
 - **Test buckets** newly created in both AWS and GCP
 - **Requester Pays out of scope**, refused with a structured error
 - **The `doctor` command** (2026-12-16, proposed by the user): the design had left it out. Right after the release, the question came up of how to write a policy that limits a KMS permission to one bucket. Startup succeeds without credentials and S3's 403 does not tell its causes apart, so a mistake in the settings stays unknown until the first read. The decision was changed, so that it can be checked on the spot
+- **`download_objects`, which saves many objects** (2026-12-18, raised by the user; v0.3.0): getting a period of something with many files, such as CloudFront logs, took very long. Measured, the work on S3 was 0.2 seconds per object, and the remaining 30 seconds or so were the model's generation and the approval review that every call needs ([measurements](work/phase6-measurement.md)). Nothing but fewer calls shortens that, so the server fetches them together

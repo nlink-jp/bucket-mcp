@@ -1,7 +1,7 @@
 # Development plan: bucket-mcp
 
 > Date: 2026-12-15
-> Status: Approved (2026-12-16). Phase 5 was approved the same day
+> Status: Approved (2026-12-16). Phase 5 was approved the same day. Phase 6 was approved on 2026-12-18
 > Parents: [bucket-mcp-rfp.md](bucket-mcp-rfp.md), [architecture.md](architecture.md), [design.md](design.md)
 > The Japanese version is the source.
 
@@ -96,6 +96,31 @@ Steps 3 and 4 can be reviewed independently.
 **Done when**: every v0.2.0 row of detailed design §11 is a test, the E2E passes, v0.2.0 is published and `check-org.sh`
 passes.
 
+## Phase 6: Storing many objects (v0.3.0)
+
+1. Design (architecture §3.6 and §4.8–§4.11, detailed design §3, §4, §7, §9.3 and §13). Independent verification: one pass against the RFP and the
+   organization's records, and one over the fix diff. Then it ends (both done on 2026-12-18)
+2. Measure: what GCS's `startOffset` and `endOffset` do in practice (a key on the edge, part of a key, together with a continuation token), and a list's
+   `crc32c` and `kmsKeyName`. Make test buckets and read-only principals on S3 and GCS (`scripts/live`; **get the operator's consent first**).
+   The results are added to [work/phase6-measurement.md](work/phase6-measurement.md). If they differ from the design, correct the documents and get them approved
+3. The key range: `objuri`, `store`, both providers' `List`, the arguments and description of `list_objects`
+4. `save`'s folder and index (§9.3)
+5. `internal/batch` and `download_objects`, the two limits in the config, `get_usage`
+6. Live E2E: put 1,200 small objects on both providers (with the same name at different levels, keys with special characters, folder objects,
+   0 bytes, one above 64 MiB and one in an S3 archive class), and compare the list of a range and the saved files with the aws CLI's and gcloud storage's
+   lists, sizes and sha256. From Claude Code and nagent, fetch one day of CloudFront logs
+7. README and README.ja.md (examples, the folder and the index, what can remain after a kill, what to weigh before allowing `download_objects` without
+   a prompt, and not setting nagent's `call_timeout_sec` below 60 seconds). CHANGELOG, AGENTS.md, `config.example.toml`
+8. Independent verification (of the implementation against the detailed design: one pass, and one over the fix diff), release, checking whether mcp-tactics has to
+   follow, deleting the test resources
+
+Steps 3 and 4 can be reviewed independently.
+
+**Done when**:
+- Every v0.3.0 row of detailed design §11 is a test, and the E2E passes on both providers
+- 1,000 small objects are saved by one call within 10 seconds (S3 in the Tokyo region, from the operator's line)
+- v0.3.0 is published and `check-org.sh` passes
+
 ## Where the operator's work is needed
 
 | When | What |
@@ -106,3 +131,5 @@ passes.
 | After Phase 4 | Reviewing the Claude Code settings against the README's example |
 | Phase 5, step 1 | Approval of `doctor`'s design |
 | Phase 5, step 2 | Consent to creating the test buckets, role, KMS key and service account; `aws sso login` |
+| Phase 6, step 1 | Approval of the design of `download_objects` |
+| Phase 6, step 2 | Consent to creating the test buckets and principals; `aws sso login`; ADC for GCP |

@@ -1,7 +1,7 @@
 # Architecture: bucket-mcp
 
 > Date: 2026-12-15
-> Status: Approved (2026-12-16). `doctor` (§3.5, §4.7, rows 9 and 10 of §6) was approved the same day
+> Status: Approved (2026-12-16). `doctor` (§3.5, §4.7, rows 9 and 10 of §6) was approved the same day. What is marked "v0.3.0" was approved on 2026-12-18
 > Parent: [bucket-mcp-rfp.md](bucket-mcp-rfp.md)
 > Children: [design.md](design.md), [development-plan.md](development-plan.md)
 > Measurements: [work/phase0-measurement.md](work/phase0-measurement.md), [work/phase1-measurement.md](work/phase1-measurement.md)
@@ -21,7 +21,8 @@ bucket-mcp serve (one process outside the sandbox)
      │    ├─ s3store   aws-sdk-go-v2 ── ~/.aws ──▶ Amazon S3
      │    └─ gcsstore  REST ── ADC (+ service-account impersonation) ──▶ GCS
      ├─ textpage  decides what is text, cuts at character boundaries
-     └─ save      writes into work_dir
+     ├─ save      writes into work_dir
+     └─ batch     runs the listing of a range and the concurrent fetches, decides when to stop (v0.3.0) ── uses store and save
 ```
 
 ```
@@ -46,7 +47,8 @@ bucket-mcp doctor
 | `internal/textpage` | What `read_object` refuses; continuing with `offset` | Detects compressed and binary data; UTF-8 boundaries |
 | `internal/save` | `download_object` | work_dir contract, temporary file, overwrite rule, sha256 |
 | `internal/toolerr` | §2 errors | Code constants and their list |
-| `internal/tools` | §2 the seven tools, bounds, annotations, `get_usage` | Handlers |
+| `internal/batch` (v0.3.0) | §2 `download_objects` | Takes objects in list order, fetches them concurrently, stops on bounds, time and failures, decides where to continue |
+| `internal/tools` | §2 the seven tools (eight in v0.3.0), bounds, annotations, `get_usage`, checking the key range | Handlers |
 | `internal/doctor` | §2 `doctor` | The order of the checks, classifying results, output |
 
 Every RFP item has a component, and no component lacks an RFP item.
@@ -59,6 +61,7 @@ Facts it returns:
 - For lists, one upstream page and the next token. `tools` applies the count bound and the accounting
 - `Stat` returns one object's metadata and a `Pin` that fixes later reads to the same content
 - `Open` returns the requested range of the pinned content, **as stored**. It never decompresses
+- v0.3.0: given a key range, a list returns no key outside it. Once past the end of the range there is no next token
 
 What it does not do:
 - Hide anything the credentials can read. There is no bucket allowlist
@@ -73,6 +76,8 @@ It is a pure function with no I/O.
 
 Writes only under `bucket-mcp/` in an already judged work_dir, and judges that `bucket-mcp/` itself too. A file with
 partial content never remains under the target name. By default an existing file is never replaced.
+v0.3.0: for `download_objects`, each call gets a new folder, and files in it have names the server decides. No file name comes
+from a key's text alone.
 
 ### 3.4 `tools`
 
@@ -92,6 +97,17 @@ What it does not do:
 - Promise the same result when an agent starts the server. It does not look at the MCP registration, the sandbox or the
   launching environment (`PATH`, proxy). It runs from a terminal, so a `credential_process` that opens `/dev/tty` to ask for
   input can succeed under `doctor` only
+
+### 3.6 `batch` (v0.3.0)
+
+What it promises:
+- Every object of the range, in list order, is one of "saved", "failed" or "not yet". None is skipped silently
+- "Not yet" is always the tail of the list, and the next call starts there. Nothing is duplicated or lost (as long as the bucket does not change between calls)
+- It returns within a fixed time (§4.9)
+
+What it does not promise:
+- A copy of the whole range at one moment. What is added or deleted between calls is as the list has it at the time
+- Joining, decompressing or interpreting what was saved
 
 ## 4. Main decisions and the alternatives not taken
 
@@ -186,6 +202,64 @@ has not been measured (a Google Cloud key ring cannot be deleted and would remai
 `upstream_error`. CRC32C is encrypted with the CMEK too (GCS documentation), and `Stat` asks for it, so without the key `Stat`
 itself may be refused. The error would then still name a missing `storage.objects.get`.
 
+### 4.8 A period is a range of keys (v0.3.0)
+
+| Alternative | Security | UX |
+|---|---|---|
+| **A key range** (chosen): `key_after` and `key_before`, neither including its value | The approval prompt shows exactly the range to be fetched | Upstream promises the order, so the requests are proportional to the period. Fits CloudFront (`<ID>.YYYY-MM-DD-HH.…`) and CloudTrail (`…/2026/12/17/…`). The caller has to know the shape of the keys |
+| By last-modified time | Same | Upstream cannot filter by it, so everything under the prefix is listed. It is when a log arrived, not the time of its content, so the edges are off |
+| Give a date format and let the server build prefixes | Same | The server would hold each service's format. A wrong format silently gives nothing |
+
+`key_after` does not include its value, like S3's `StartAfter`. To include it, S3 would need "the key just before", which cannot be
+made. A period is given with part of a key (`<ID>.2026-12-17`), no object has that name, and so the result is the same either way.
+
+Both must be **whole keys** that start with the prefix of `uri`, and are refused before sending if they do not. If only the rest after the prefix
+(`2026-12-17`) were let through, the range would have no effect and everything under the prefix would be taken.
+
+### 4.9 Saving many objects ends within one call (v0.3.0)
+
+| Alternative | Why not |
+|---|---|
+| **Return after a fixed time, continue with a token** (chosen) | — |
+| Return a job number and let the caller ask for the result (as image-forge does) | At least two calls. The problem was that one call takes about 30 seconds, so the ordinary case, over in seconds, would lose. When the server stops the job is gone, and downloads nobody watches remain |
+| Do not return until done | nagent cuts a call off after 60 seconds by default and stops the server. Where the files are would never be told |
+| More concurrent `download_object` calls | The number of calls does not change |
+| Several objects in one `read_object`, contents in the response | It cannot read gzip and meets the response bound |
+
+No new fetch starts after 40 seconds, and everything ends at 50. Both are constants. The bounds on a call and on one object (64 MiB) are set to
+fit that time.
+
+Where to continue is not upstream's token but **the last key that was handled**. Upstream's tokens exist only at page boundaries, so stopping inside a page
+would duplicate or lose objects. That continuing by key gives the same list was checked on the real service ([measured](work/phase6-measurement.md)).
+
+### 4.10 File names saved by `download_objects` begin with a number (v0.3.0)
+
+Third parties can choose keys. Claude Code loads a `CLAUDE.md` in a lower directory as instructions once it reads a file in that directory.
+
+- Who: a third party that can write to the bucket. What they hold: the choice of object names. What they would newly gain: input to the agent that looks like the user's instructions
+- With `download_object` the agent names one object, so the name is seen. Here names would be written that nobody looked at
+
+So a file is named `000001-<end of the key>`. Beginning with a number, it is never a special name, a hidden file or a name Windows
+reserves, and it does not collide on file systems that ignore case. Numbers follow the order of the keys, so sorting the files gives their order in
+time. Only ASCII letters, digits and a few symbols are used; anything else becomes `_`. `download_object` refuses to replace characters
+because that could make names collide (detailed design §9.1); with the number they cannot.
+
+| Alternative | Why not |
+|---|---|
+| Turn the `/` of keys into directories | Besides the danger above, third parties could make places such as `.git/hooks/` and `.claude/`. Depth and length would need bounds too |
+| Use the end of the key as it is and refuse collisions | It needs a list of dangerous names, and one that is not on it gets through. The same name at different levels, such as `part-0000.parquet`, is ordinary |
+| Let the agent name the folder | It needs a rule for folders that already exist, and costs one more round trip |
+
+The mapping to the keys is in an index beside the folder (JSON, one object per line). It is not inside the folder, so that it does not get in the way of uses such as
+`gzip -dc <folder>/*`. The index is not server-side spill (out of scope in the RFP): it is not where a response overflows to, but part of the saved files.
+
+### 4.11 `download_objects` does not `Stat` first (v0.3.0)
+
+§4.5 calls `Stat` first for errors with a reason and to pin the content. Here the list gives the size and the ETag (GCS: the generation and
+CRC32C), which is enough to pin and to check. The reason behind an error is obtained by starting again from `Stat` for the first object of the
+call that gets `access_denied`, and only for that one: within one bucket a missing permission is expected to have the same cause most of the time
+(not measured).
+
 ## 5. Externally visible behaviour (what EDR can see)
 
 `doctor` reads the same files, starts the same child processes and connects to the same destinations as `serve`, and does not
@@ -221,6 +295,7 @@ deny the sandbox writes to them.
 | 8 | More items are out of scope (§8) | As listed there |
 | 9 | There is a `doctor` command (v0.2.0) | §4.7 |
 | 10 | For an S3 object encrypted with a KMS key, when only the content after `Stat` gets `AccessDenied`, `required_permission` is `kms:Decrypt`. For GCS CMEK, the error points at the service agent's permission on the key (v0.2.0) | §4.7 |
+| 11 | Add `download_objects` and the key range. The premise of one call per file is revised (v0.3.0) | §4.8–§4.11 |
 
 ## 7. Measured after the design
 
@@ -241,6 +316,9 @@ These could not be measured when this was designed. None of the answers changes 
 
 Besides RFP §3's list: resuming an interrupted download, S3 directory buckets (`--x-s3`), names
 ending in `--xa-s3` or `--op-s3`, access point ARNs, GCS soft-deleted objects, and caching results.
+
+v0.3.0 does not add: narrowing by last-modified time or content, a range for `list_object_versions` or for saving old versions, saving a given list of keys,
+joining or decompressing what was saved, downloads that go on in the background, or fetching only what differs from last time.
 
 `doctor` does not: correct settings, check that writing is refused, show the principal's name, or inspect the MCP
 registration and the sandbox settings.
