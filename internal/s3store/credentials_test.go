@@ -1,6 +1,7 @@
 package s3store
 
 import (
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -14,8 +15,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/nlink-jp/mcptool"
 
@@ -340,4 +343,102 @@ func TestCredentialsAlone(t *testing.T) {
 	if err := listWith(s); err != nil {
 		t.Errorf("the call after it: %v", err)
 	}
+}
+
+// slowSource is credentials that take as long as a test says.
+type slowSource struct {
+	mu   sync.Mutex
+	n    int
+	take func(n int) time.Duration
+	// lasts is how long what it gives is good for; 0 for ever.
+	lasts time.Duration
+}
+
+func (s *slowSource) Retrieve(context.Context) (aws.Credentials, error) {
+	s.mu.Lock()
+	s.n++
+	d := s.take(s.n)
+	s.mu.Unlock()
+	time.Sleep(d) // like a process that does not hear ctx
+	return aws.Credentials{AccessKeyID: "GOOD", SecretAccessKey: "x", CanExpire: s.lasts > 0, Expires: time.Now().Add(s.lasts)}, nil
+}
+
+// A caller that gives up before the limit, every time, still comes past a fetch
+// that hangs, and does not lose one that is only slow.
+func TestTheLimitCountsFromTheFetch(t *testing.T) {
+	call := func(s *Store, limit time.Duration) error {
+		cctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		return s.Credentials(cctx)
+	}
+	setUp := func(src *slowSource) *Store {
+		s := New("", "")
+		s.load = func(context.Context) (aws.Config, error) {
+			return aws.Config{Region: "r", Credentials: aws.NewCredentialsCache(src)}, nil
+		}
+		return s
+	}
+	limit := func(s *Store, d time.Duration) {
+		se, err := s.session(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		se.cfg.Credentials.(*marked).limit = d
+	}
+
+	hangs := &slowSource{take: func(n int) time.Duration {
+		if n == 1 {
+			return time.Hour
+		}
+		return 0
+	}}
+	synctest.Test(t, func(t *testing.T) {
+		s := setUp(hangs)
+		limit(s, 90*time.Second)
+		var got []string
+		for range 3 {
+			got = append(got, code(call(s, 50*time.Second)))
+		}
+		if fmt.Sprint(got) != "[cancelled upstream_error <nil>]" || hangs.n != 2 {
+			t.Errorf("%v, %d fetches", got, hangs.n)
+		}
+		time.Sleep(time.Hour) // the first one ends
+	})
+
+	slow := &slowSource{take: func(int) time.Duration { return 70 * time.Second }}
+	synctest.Test(t, func(t *testing.T) {
+		s := setUp(slow)
+		limit(s, 90*time.Second)
+		if err := call(s, 50*time.Second); code(err) != toolerr.CodeCancelled {
+			t.Errorf("%v", err)
+		}
+		if err := call(s, 50*time.Second); err != nil || slow.n != 1 {
+			t.Errorf("%v, %d fetches", err, slow.n)
+		}
+	})
+
+	// The next fetch, when the credentials run out, has a limit of its own.
+	slow = &slowSource{take: func(int) time.Duration { return 70 * time.Second }, lasts: 10 * time.Minute}
+	synctest.Test(t, func(t *testing.T) {
+		s := setUp(slow)
+		limit(s, 90*time.Second)
+		for n := 1; n <= 3; n++ {
+			if err := call(s, 80*time.Second); err != nil || slow.n != n {
+				t.Errorf("%v, %d fetches, want %d", err, slow.n, n)
+			}
+			time.Sleep(10 * time.Minute)
+		}
+	})
+
+	// It ended while nobody waited, and the next call comes long after.
+	slow = &slowSource{take: func(int) time.Duration { return 70 * time.Second }}
+	synctest.Test(t, func(t *testing.T) {
+		s := setUp(slow)
+		limit(s, 90*time.Second)
+		_ = call(s, 50*time.Second)
+		time.Sleep(10 * time.Minute)
+		if err := call(s, 50*time.Second); err != nil || slow.n != 1 {
+			t.Errorf("%v, %d fetches", err, slow.n)
+		}
+	})
 }

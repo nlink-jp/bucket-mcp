@@ -15,6 +15,11 @@
 
 - The description of `list_objects` says that a prefix may end inside a name.
 
+### Fixed
+
+- S3: getting credentials that hangs is cut off 90 seconds after it began, also
+  when every call that waits for it gives up sooner.
+
 ## [0.2.1] - 2026-12-17
 
 ### Added

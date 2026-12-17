@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -82,15 +83,44 @@ type credentialError struct {
 func (e *credentialError) Error() string { return "getting credentials failed" }
 
 // marked is the profile's credentials with a time limit and marked errors.
+//
+// The SDK fetches once for all calls, and goes on when the call that asked
+// ends. So the limit counts from when the fetch began, not from each call: a
+// caller that always gives up sooner would otherwise wait for the same hanging
+// fetch for ever.
 type marked struct {
 	src   aws.CredentialsProvider
 	limit time.Duration
+
+	mu    sync.Mutex
+	since time.Time // when the fetch began that no call has seen the end of
+}
+
+// began is when the fetch under way began, which is now if there is none.
+func (m *marked) began() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.since.IsZero() {
+		m.since = time.Now()
+	}
+	return m.since
+}
+
+func (m *marked) ended() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.since = time.Time{}
 }
 
 func (m *marked) Retrieve(ctx context.Context) (aws.Credentials, error) {
-	lctx, cancel := context.WithTimeout(ctx, m.limit)
+	lctx, cancel := context.WithDeadline(ctx, m.began().Add(m.limit))
 	defer cancel()
-	creds, err := m.src.Retrieve(lctx) // the SDK's cache, which returns when lctx ends
+	// The SDK's cache: it returns when lctx ends, and has at once what a fetch
+	// brought after its call had ended.
+	creds, err := m.src.Retrieve(lctx)
+	if err == nil || lctx.Err() == nil {
+		m.ended()
+	}
 	if err == nil {
 		return creds, nil
 	}

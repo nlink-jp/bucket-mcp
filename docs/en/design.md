@@ -120,9 +120,9 @@ An empty page can carry a next token (GCS documentation), so an empty page does 
 `ListQuery` gains `After` and `Before`. With both empty nothing changes. `ListVersions` does not use them (it fails when given one; that is the caller's mistake, so `internal_error`).
 
 What both providers' `List` promises:
-- It returns only keys with `After` < key < `Before` (by bytes, for the sides that are given). A key on the edge that upstream returns is dropped
+- It returns only keys with `After` < key < `Before` (by bytes, for the sides that are given). A key equal to `After` that upstream returns is dropped
 - Once a key at or after `Before` appears, everything from there on is dropped and the next token is empty
-- With a range, the keys within a page must keep increasing by bytes; otherwise `upstream_error`. Stopping relies on the order, so a broken order would lose entries silently
+- With a range, the keys within a page must keep increasing by bytes, and none may come before `After`; otherwise `upstream_error`. Stopping relies on the order, so a broken order would lose entries silently
 - With a range, no delimiter is sent (§7.1)
 
 `Entry` gains `Pin` and `CRC32C`, which no response shows and `List` fills in, so that it can go to `Open` without a `Stat`.
@@ -137,7 +137,7 @@ What both providers' `List` promises:
 2. The first call runs `config.LoadDefaultConfig`, given the profile name, the region (if in the config), `imds.ClientDisabled`, the retry settings and the HTTP client. The profile's `endpoint_url` is followed (for destinations the operator put in the profile, such as a VPC endpoint). S3-compatible storage stays out of scope
 3. If no region is found anywhere, `us-east-1` is the starting point for queries
 4. The loaded config's `Credentials` is wrapped in our own type, which marks every error coming out of it. The SDK returns credential failures as untyped errors whose text includes `credential_process` stdout (measured), and an AssumeRole failure holds an STS API error inside. Checking the mark first keeps it from being mistaken for an S3 `access_denied`, and keeps the text from leaking. A failure of `LoadDefaultConfig` itself (a wrong profile name, a missing `source_profile` or `ca_bundle` file and so on) gets the same mark and becomes `auth_error` (`details.reason: "profile_invalid"`)
-5. Fetching is cut off after 90 seconds in total, retries included, as `upstream_error`, because the SDK's `credential_process` limit (one minute) does not work when a grandchild holds the output
+5. Fetching is cut off after 90 seconds in total, retries included, as `upstream_error`. v0.3.0: the 90 seconds count from when that fetch began, not from each call. The SDK has all calls wait for one fetch, which goes on when those waiting have gone, so `download_objects`, which ends after 50 seconds, would never reach 90 of its own and would wait for a hanging fetch for ever. The limit is ours because the SDK's `credential_process` limit (one minute) does not work when a grandchild holds the output
 6. After an `auth_error` or a cut-off, the loaded config is discarded and read again on the next call. Otherwise the next call would wait for the same stuck fetch (measured). After `aws sso login`, the server does not need a restart
 
 ### 5.2 Region
