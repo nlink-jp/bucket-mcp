@@ -114,7 +114,7 @@ passes.
 8. Independent verification (of the implementation against the detailed design: one pass, and one over the fix diff), release, checking whether mcp-tactics has to
    follow, deleting the test resources
 
-Steps 3 and 4 can be reviewed independently.
+Steps 3 and 4 can be reviewed independently. Steps 3 to 5 were implemented before step 2, which needs the test resources (2026-12-18). If step 2 shows a difference from the design, the documents and the code are corrected before the release.
 
 **Done when**:
 - Every v0.3.0 row of detailed design §11 is a test, and the E2E passes on both providers

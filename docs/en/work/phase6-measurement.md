@@ -60,7 +60,19 @@ with "illegal byte sequence". `download_object`'s name check (detailed design §
   about 28 hours (Claude Code's documentation)
 - Claude Code loads a `CLAUDE.md` in a lower directory as instructions once it reads a file in that directory (Claude Code's documentation)
 
+## `download_objects` as implemented (S3)
+
+From the same bucket (8,998 objects by then), with the built server. Every time the count and the keys matched the aws CLI's list, every
+file's MD5 matched the list's ETag, and its sha256 the index. No failures. The logs were deleted afterwards.
+
+| Range | Objects | Calls | Time |
+|---|---|---|---|
+| One day | 134 | 1 | 0.36 seconds (the first call after starting: 1.2, with getting credentials) |
+| One week | 984 | 1 | 3.1 seconds |
+| Everything | 8,998 | 1 | 27 seconds |
+| Everything, 2,500 at a time | 8,998 | 4 | 22 seconds in all |
+
 ## Not measured
 
 - The transfer speed of large objects. The largest in the buckets at hand was 0.6 MB
-- What GCS's `startOffset` and `endOffset` do in practice. To be measured before the implementation (development plan, Phase 6)
+- What GCS's `startOffset` and `endOffset` do in practice. To be measured with test buckets (development plan, Phase 6)
