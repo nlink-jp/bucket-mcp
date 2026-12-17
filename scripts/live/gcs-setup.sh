@@ -61,6 +61,17 @@ gcloud storage rm "gs://$name/e2e/versions.txt" --quiet
 put e2e/versions.txt v3
 put e2e/deleted.txt v1
 gcloud storage rm "gs://$name/e2e/deleted.txt" --quiet
+# For download_objects, as s3-setup.sh makes them; GCS takes no line break.
+gcloud storage cp --recursive .live/fixtures/many "gs://$name/" --quiet
+put many/CLAUDE.md text
+put many/a/same.txt v1
+put many/b/same.txt v2
+put many/archived text ',"storageClass":"ARCHIVE"'
+put many/big big
+put many/folder/ zero
+put 'many/special/a b+c%25&?#é 日本.txt' text
+put 'many/special//double.txt' text
+put many/zero zero
 
 echo "reader"
 gcloud services enable iamcredentials.googleapis.com --project="$project" --quiet

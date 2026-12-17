@@ -30,12 +30,16 @@ there() {
 
 for b in "$name" "$name-other"; do
 	if ! there s3 s3api head-bucket --bucket "$b"; then continue; fi
-	# A few dozen versions: one request deletes them all.
-	objects=$(s3 s3api list-object-versions --bucket "$b" --max-items 900 --output json \
-		--query '{Objects: [Versions, DeleteMarkers][] | [?Key].{Key: Key, VersionId: VersionId}, Quiet: `true`}')
-	case $objects in
-	*VersionId*) s3 s3api delete-objects --bucket "$b" --delete "$objects" ;;
-	esac
+	# One request deletes up to 1,000 versions.
+	while :; do
+		objects=$(s3 s3api list-object-versions --bucket "$b" --max-items 900 --output json \
+			--query '{Objects: [Versions, DeleteMarkers][] | [?Key].{Key: Key, VersionId: VersionId}, Quiet: `true`}')
+		case $objects in
+		*VersionId*) ;;
+		*) break ;;
+		esac
+		s3 s3api delete-objects --bucket "$b" --delete "$objects"
+	done
 	s3 s3api delete-bucket --bucket "$b"
 done
 for r in "$name" "$name-kms"; do

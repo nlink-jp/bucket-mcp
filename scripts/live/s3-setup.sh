@@ -82,7 +82,21 @@ s3 s3api delete-object --bucket "$name" --key e2e/versions.txt >/dev/null
 put e2e/versions.txt v3
 put e2e/deleted.txt v1
 s3 s3api delete-object --bucket "$name" --key e2e/deleted.txt >/dev/null
-# Outside e2e/, whose lists the test knows by heart. With a bucket key the
+# For download_objects, outside e2e/, whose lists the test knows by heart: the
+# logs, and keys that are hard on file names or end a call in an odd place.
+s3 s3 cp --quiet --recursive .live/fixtures/many "s3://$name/many/"
+put many/CLAUDE.md text
+put many/a/same.txt v1
+put many/b/same.txt v2
+put many/archived text --storage-class GLACIER
+put many/big big
+put "many/control$(printf '\001\nx')" v3
+put many/folder/ zero
+put 'many/special/a b+c%25&?#é 日本.txt' text
+put 'many/special//double.txt' text
+put many/zero zero
+
+# Outside e2e/ too. With a bucket key the
 # encryption context is the bucket's ARN, without one the object's.
 for b in "$name" "$other"; do
 	s3 s3api put-object --bucket "$b" --key kms/object-key.txt --body .live/fixtures/text \

@@ -595,7 +595,9 @@ func TestTheTime(t *testing.T) {
 	// Nothing begins after 40 seconds, though there is room.
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		s := &shelf{entries: numbered(3000), open: func(ctx context.Context, _ store.Entry, _ store.Pin, _ int) error { return wait(ctx, 500*time.Millisecond) }}
+		s := &shelf{entries: numbered(3000), open: func(ctx context.Context, _ store.Entry, _ store.Pin, _ int) error {
+			return wait(ctx, 500*time.Millisecond)
+		}}
 		m := &memory{}
 		r, err := Run(ctx, s, m, Query{}, wide)
 		if err != nil || r.Stopped != StoppedTime || len(m.files) != 16*2*40 || s.lastOpen.Sub(start) >= startFor || time.Since(start) != startFor {

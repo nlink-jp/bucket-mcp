@@ -10,7 +10,9 @@ package live
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -50,8 +52,10 @@ type provider struct {
 	current              []string
 	versions             func(t *testing.T) []version
 	fetch                func(t *testing.T, v version) []byte
-	write                func() ([]byte, error) // must fail
-	refused              string                 // what the failure says
+	many                 func(t *testing.T) []listed // everything under many/
+	unreadable           string                      // what download_objects fails with on many/archived, "" for nothing
+	write                func() ([]byte, error)      // must fail
+	refused              string                      // what the failure says
 }
 
 func env(t *testing.T, name string) string {
@@ -115,6 +119,13 @@ func start(t *testing.T, config string) *server {
 	}
 	t.Cleanup(func() { _ = c.Close(); _ = cmd.Wait() })
 	return &server{t, c}
+}
+
+// listed is one object as the provider's command lists it.
+type listed struct {
+	key  string
+	size int64
+	md5  string
 }
 
 type object = map[string]any
@@ -207,6 +218,23 @@ func TestS3(t *testing.T) {
 			}
 			return b
 		},
+		many: func(t *testing.T) []listed {
+			var out struct {
+				Contents []struct {
+					Key, ETag string
+					Size      int64
+				}
+			}
+			if err := json.Unmarshal(run(t, "aws", aws("list-objects-v2", "--bucket", bucket, "--prefix", "many/", "--output", "json")...), &out); err != nil {
+				t.Fatal(err)
+			}
+			var ls []listed
+			for _, o := range out.Contents {
+				ls = append(ls, listed{o.Key, o.Size, strings.Trim(o.ETag, `"`)})
+			}
+			return ls
+		},
+		unreadable: "archived",
 		write: func() ([]byte, error) {
 			return exec.Command("aws", aws("put-object", "--bucket", bucket, "--key", root+"refused")...).CombinedOutput()
 		},
@@ -339,6 +367,13 @@ func TestS3KMS(t *testing.T) {
 			}
 		}
 	}
+	// Several refusals in one call: the first is looked into, and names the key.
+	for profile, want := range map[string]string{env(t, "S3_PROFILE"): "0 2", env(t, "S3_KMS_PROFILE"): "2 0"} {
+		r := start(t, fmt.Sprintf("[aws]\nprofile = %q\n", profile)).ok("download_objects", object{"uri": "s3://" + bucket + "/kms/", "work_dir": t.TempDir()})
+		if got := fmt.Sprint(r["stored"], r["failed"]); got != want || (want == "0 2") != (strings.Count(fmt.Sprint(r["failures"]), "required_permission:kms:Decrypt") == 1) {
+			t.Errorf("%s: %v", profile, r)
+		}
+	}
 	text := "s3://" + bucket + "/" + root + "text.txt"
 	report, exit := doctor(t, fmt.Sprintf("[aws]\nprofile = %q\n", env(t, "S3_PROFILE")), text, "s3://"+bucket+"/"+root+"zero")
 	if exit != 0 || strings.Contains(report, "[NOTE]") || strings.Contains(report, "[SKIP]") {
@@ -397,6 +432,24 @@ func TestGCS(t *testing.T) {
 				t.Fatalf("curl: %v", err)
 			}
 			return b
+		},
+		many: func(t *testing.T) []listed {
+			var out []struct {
+				Metadata struct{ Name, Size, Md5Hash string }
+			}
+			if err := json.Unmarshal(run(t, "gcloud", "storage", "ls", "--recursive", "--json", "gs://"+bucket+"/many/**", as), &out); err != nil {
+				t.Fatal(err)
+			}
+			var ls []listed
+			for _, o := range out {
+				size, err := strconv.ParseInt(o.Metadata.Size, 10, 64)
+				sum, err2 := base64.StdEncoding.DecodeString(o.Metadata.Md5Hash)
+				if err != nil || err2 != nil {
+					t.Fatalf("gcloud told %+v", o)
+				}
+				ls = append(ls, listed{o.Metadata.Name, size, hex.EncodeToString(sum)})
+			}
+			return ls
 		},
 		write: func() ([]byte, error) {
 			cmd := exec.Command("gcloud", "storage", "cp", "-", "gs://"+bucket+"/"+root+"refused", as)
@@ -539,8 +592,162 @@ func check(t *testing.T, s *server, p provider) {
 	s.refused("read_object", object{"uri": at(root + "binary")}, "not_text")
 	s.refused("stat_object", object{"uri": at(root + "nothing")}, "not_found")
 
+	checkMany(t, s, p)
+
 	// The principal can only read.
 	if out, err := p.write(); err == nil || !strings.Contains(string(out), p.refused) {
 		t.Errorf("writing as the reader: %v\n%s", err, out)
 	}
+}
+
+// checkMany goes through many/ with ranges of keys and with download_objects,
+// against the list of the provider's command.
+func checkMany(t *testing.T, s *server, p provider) {
+	uri := p.scheme + p.bucket + "/many/"
+	all := p.many(t)
+	slices.SortFunc(all, func(a, b listed) int { return strings.Compare(a.key, b.key) })
+	if len(all) < 1209 {
+		t.Fatalf("%s: %d objects under many/", p.name, len(all))
+	}
+	within := func(after, before string) []listed {
+		var in []listed
+		for _, o := range all {
+			if o.key > after && (before == "" || o.key < before) {
+				in = append(in, o)
+			}
+		}
+		return in
+	}
+	query := func(after, before string, more object) object {
+		args := object{"uri": uri}
+		if after != "" {
+			args["key_after"] = after
+		}
+		if before != "" {
+			args["key_before"] = before
+		}
+		for k, v := range more {
+			args[k] = v
+		}
+		return args
+	}
+
+	// Keys that exist, beginnings of keys, and what lies outside.
+	ends := []string{"", "many/", "many/E1TEST.2026-12-03", "many/E1TEST.2026-12-03-11.2.txt", "many/E1TEST.2026-12-10-23.4.txt",
+		"many/a/same.txt", "many/special/", "many/special/a b+c%25&?#é 日本.txt", "many/zero", "many/~"}
+	for _, after := range ends {
+		for _, before := range ends {
+			if after != "" && before != "" && after >= before {
+				continue
+			}
+			var want, got []string
+			for _, o := range within(after, before) {
+				want = append(want, o.key)
+			}
+			for args := query(after, before, object{"max_entries": 700}); ; {
+				r := s.ok("list_objects", args)
+				for _, o := range r["objects"].([]any) {
+					got = append(got, o.(object)["key"].(string))
+				}
+				if r["truncated"] != true {
+					break
+				}
+				args["continuation_token"] = r["continuation_token"]
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: %q to %q: %d keys, want %d", p.name, after, before, len(got), len(want))
+			}
+		}
+	}
+
+	// Everything once: whatever the size of a call, and one by one through the
+	// keys a call has to be able to go on from.
+	for _, c := range []struct {
+		after, before string
+		max           int
+	}{{"", "", 10000}, {"", "", 500}, {"many/E1TEST.2026-12-10-23.2", "", 1}, {"many/E1TEST.2026-12-03", "many/E1TEST.2026-12-04", 10000}} {
+		dir := t.TempDir()
+		want := within(c.after, c.before)
+		handled, folders, calls := 0, 0, 0
+		began := time.Now()
+		for args := query(c.after, c.before, object{"work_dir": dir, "max_objects": c.max}); ; {
+			r := s.ok("download_objects", args)
+			calls++
+			folders += number(r["folder_markers"])
+			files := 0
+			if path, _ := r["index_abs_path"].(string); path != "" {
+				for _, l := range lines(t, path) {
+					for handled < len(want) && want[handled].size == 0 && strings.HasSuffix(want[handled].key, "/") {
+						handled++ // counted, not stored
+					}
+					if handled == len(want) || l["key"] != want[handled].key || number(l["size"]) != int(want[handled].size) {
+						t.Fatalf("%s: line %d is %v", p.name, handled, l)
+					}
+					o := want[handled]
+					handled++
+					refused := map[string]string{"many/big": "too_large", "many/archived": p.unreadable}[o.key]
+					if refused != "" {
+						if l["code"] != refused || l["file"] != nil {
+							t.Errorf("%s: %v, want %s", p.name, l, refused)
+						}
+						continue
+					}
+					files++
+					b, err := os.ReadFile(filepath.Join(r["abs_path"].(string), fmt.Sprint(l["file"])))
+					sum, sha := md5.Sum(b), sha256.Sum256(b)
+					if err != nil || hex.EncodeToString(sum[:]) != o.md5 || l["sha256"] != hex.EncodeToString(sha[:]) {
+						t.Errorf("%s: %v holds other bytes, %v", p.name, l, err)
+					}
+				}
+			}
+			if files != number(r["stored"]) {
+				t.Errorf("%s: %d files, stored %v", p.name, files, r["stored"])
+			}
+			if path, _ := r["abs_path"].(string); path != "" {
+				if es, _ := os.ReadDir(path); len(es) != files {
+					t.Errorf("%s: %d in the folder, %d in the index", p.name, len(es), files)
+				}
+			}
+			if r["truncated"] != true {
+				break
+			}
+			if r["stopped_by"] != "max_objects" {
+				t.Fatalf("%s: stopped by %v: %v", p.name, r["stopped_by"], r["error"])
+			}
+			args["continuation_token"] = r["continuation_token"]
+		}
+		for handled < len(want) && want[handled].size == 0 && strings.HasSuffix(want[handled].key, "/") {
+			handled++
+		}
+		wantFolders := 0
+		for _, o := range want {
+			if o.size == 0 && strings.HasSuffix(o.key, "/") {
+				wantFolders++
+			}
+		}
+		if handled != len(want) || folders != wantFolders {
+			t.Errorf("%s: %d of %d handled, %d folders of %d", p.name, handled, len(want), folders, wantFolders)
+		}
+		t.Logf("%s: download_objects from %q, %d at a time: %d objects in %d calls, %v", p.name, c.after, c.max, len(want), calls, time.Since(began).Round(time.Millisecond))
+	}
+}
+
+func number(v any) int { f, _ := v.(float64); return int(f) }
+
+// lines reads an index.
+func lines(t *testing.T, path string) []object {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []object
+	for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		var o object
+		if err := json.Unmarshal([]byte(l), &o); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, o)
+	}
+	return out
 }
