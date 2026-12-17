@@ -138,6 +138,42 @@ func TestANamedFileIsTheOnlyOneRead(t *testing.T) {
 	}
 }
 
+// An MCP client passes --config without a shell, so ~/ arrives as it is.
+func TestANamedFileUnderTheHomeDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Chdir(t.TempDir())
+	want := filepath.Join(home, "sub", "other.toml")
+	if err := os.MkdirAll(filepath.Dir(want), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, []byte("[gcp]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("~/sub/other.toml", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Path != want {
+		t.Errorf("the config in use is %q, want %q", cfg.Path, want)
+	}
+
+	const hint = "give an absolute path"
+	for _, path := range []string{"~someone/other.toml", "$HOME/sub/other.toml", "sub/other.toml", "~"} {
+		if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), hint) {
+			t.Errorf("%q: %v, want the path and %q", path, err, hint)
+		}
+	}
+	// Where a file was looked for is shown, not how it was written.
+	missing := filepath.Join(home, "no.toml")
+	for _, path := range []string{"~/no.toml", missing} {
+		if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), hint) {
+			t.Errorf("%q: %v, want %q and no hint", path, err, missing)
+		}
+	}
+}
+
 func TestParseSize(t *testing.T) {
 	for in, want := range map[string]int64{"0": 0, "1048576": 1 << 20, "64KiB": 64 << 10, "1.5MiB": 3 << 19, "1GiB": 1 << 30, "1KB": 1000, "2MB": 2e6, "1GB": 1e9} {
 		if got, err := ParseSize(in); err != nil || got != want {

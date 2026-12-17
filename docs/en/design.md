@@ -39,6 +39,8 @@ profile = "example-readonly"     # required when [aws] is present
 ```
 
 - With `--config`, only that file is considered. If it does not exist (or the value is empty), startup fails; it does not go on to the default location. Without `--config`, `~/.config/bucket-mcp/config.toml` is read, and if it does not exist startup fails, showing the location and an example
+- A leading `~/` in `--config` is expanded to the home directory (found the same way as for the default location). MCP clients do not pass `args` through a shell, so without this a spelling that worked in a terminal would not work in a registration. Nothing else is expanded (`~user/`, environment variables). When the named file does not exist and the path is still not absolute after expansion, the message also asks for an absolute path and says that only a leading `~/` is expanded
+- When the name of an unknown flag contains a space (`"--config <path>"` passed as one argument), the message also says to pass the flag and its value as separate arguments
 - A string key that is present but empty fails startup. Remove the key if it is not used
 - When only a maximum is set and it is below the default (for example only `list_max = 500`), the default that was not written is lowered to the maximum. If both are written and contradict each other, startup fails
 - With neither `[aws]` nor `[gcp]`, startup fails. An empty `[gcp]` means "use GCP"
@@ -390,6 +392,7 @@ Upstream is a fake `httptest` server that records the requests it receives and r
 | Authentication server outage | 5xx, 429, connection failures and cut-offs become a retryable `upstream_error`, not `auth_error`. The call after a cut-off starts a new fetch | §10.1, §10.2 |
 | Startup failure | Config errors and the location hint are shown even after stderr was replaced | §2 |
 | config | When the file named by `--config` is missing, startup fails even if a valid config is at the default location. Empty values; only a maximum set | §2 |
+| Spelling of `--config` | A leading `~/` names a file under the home directory, and the place of the config in use becomes absolute. When a file named with `~user/`, `$HOME/` or a relative path is missing, the message asks for an absolute path; for an absolute path it does not. A flag holding a space is answered with how to split it, in both `serve` and `doctor`; the message for an unknown flag without a space does not change | §2 |
 | Re-authentication | After a failure, replacing the credentials makes the next call in the same process succeed | The fake server |
 | `save` | With an existing file, link or directory, failures and cancellation part-way (in the body, just before the rename), and size or checksum mismatches, the target name does not appear and no temporary file remains | The directory's contents |
 | `save` | Replacing `bucket-mcp` with a link after the judgement writes nothing outside | The link target's contents |

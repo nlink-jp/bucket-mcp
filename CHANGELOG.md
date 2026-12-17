@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- README: how to register another account with `--config`.
+
+### Changed
+
+- A leading `~/` in `--config` is expanded to the home directory. An MCP client
+  starts the server without a shell, so a path that worked in a terminal did
+  not work in a registration.
+- When a file named with `--config` is missing and its path is not absolute, the
+  error asks for an absolute path.
+- When a flag and its value arrive as one argument (`"--config <file>"` in an
+  MCP registration), the error says to separate them.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

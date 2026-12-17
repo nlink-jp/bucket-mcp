@@ -164,6 +164,32 @@ func TestStartupFailuresAreShown(t *testing.T) {
 	}
 }
 
+// The ways a registration writes --config, which no shell takes apart.
+func TestConfigWrittenInARegistration(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "other.toml"), "[aws]\nprofile = \"p\"\n")
+	for _, args := range [][]string{{"--config", "~/other.toml"}, {"--config=~/other.toml"}} {
+		p := startWith(t, home, nil, append([]string{"serve"}, args...)...)
+		if got := p.call(t, 1, "get_usage", "{}"); !strings.Contains(got, `"id":1`) {
+			t.Errorf("%q: %s", args, got)
+		}
+		if log := p.end(t); log != "" {
+			t.Errorf("%q: the log says %q", args, log)
+		}
+	}
+	const hint = "separate elements of args"
+	for _, sub := range []string{"serve", "doctor"} {
+		out, err := command(t, home, nil, sub, "--config ~/other.toml").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "unknown flag: --config ~/other.toml") || !strings.Contains(string(out), hint) {
+			t.Errorf("%s with the flag and its value in one argument: %v, %q", sub, err, out)
+		}
+		out, err = command(t, home, nil, sub, "--confg", "~/other.toml").CombinedOutput()
+		if err == nil || strings.TrimSpace(string(out)) != "Error: unknown flag: --confg" {
+			t.Errorf("%s with a misspelt flag: %v, %q", sub, err, out)
+		}
+	}
+}
+
 // The whole server over a real pipe: a credential_process that reads stdin to
 // its end and talks on stderr takes none of the MCP requests and adds nothing
 // to the log; and no bucket, key, content or credential reaches the log.

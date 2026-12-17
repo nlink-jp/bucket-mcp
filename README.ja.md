@@ -81,7 +81,8 @@ Google Cloud は、組織が再認証の期限を設けていなければ、サ�
 `credential_process`、サービスアカウントの鍵ファイル、利用者本人のサインイン以外の ADC。
 
 1 つのサーバが扱うのは、AWS のプロファイル 1 つと Google Cloud の主体 1 つである。
-別のアカウントを使うには、`serve --config <ファイル>` で別の名前の登録を足す。
+別のアカウントを使うには、`serve --config <ファイル>` で別の名前の登録を足す
+（[書き方](#別のアカウントの登録を足す)）。
 
 ## 読み取りだけの主体を作る
 
@@ -242,6 +243,34 @@ nagent は、コマンドが資格情報のファイルを読む前に、もと�
 いないので断る。単発実行には `--allow 'mcp__bucket-mcp__*'` を渡し、config で read-only を
 オンにしているなら `--writable` も渡す。ツールの呼び出しは 60 秒で打ち切られるので、大きなものを
 download するときは `[mcp].call_timeout_sec` を延ばす。
+
+### 別のアカウントの登録を足す
+
+config をもう 1 つ作り、`--config` で指す登録を別の名前で足す。JSON の登録では次のように書く
+（nagent の `mcp.json` の例）。
+
+```json
+{
+  "mcpServers": {
+    "bucket-mcp": { "command": "/opt/homebrew/bin/bucket-mcp", "args": ["serve"] },
+    "bucket-mcp-other": {
+      "command": "/opt/homebrew/bin/bucket-mcp",
+      "args": ["serve", "--config", "/Users/<ユーザー名>/.config/bucket-mcp/other.toml"]
+    }
+  }
+}
+```
+
+- `--config` とファイルは、`args` の別々の要素にする。`"--config <ファイル>"` と 1 つの要素に
+  まとめると、`unknown flag` で起動に失敗する。MCP クライアントは `args` をシェルに通さず、
+  1 つの要素を 1 つの引数として渡すためである
+- ファイルは絶対パスで書く。先頭の `~/` はサーバが展開するが、`$HOME` などの環境変数は展開しない
+
+Claude Code では、次のコマンドで足せる。
+
+```bash
+claude mcp add -s user bucket-mcp-other -- /opt/homebrew/bin/bucket-mcp serve --config ~/.config/bucket-mcp/other.toml
+```
 
 ### サンドボックスから書き込ませないもの
 

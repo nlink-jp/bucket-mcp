@@ -87,7 +87,7 @@ files, and any ADC other than your own user sign-in.
 
 One instance serves one AWS profile and one Google Cloud principal. For another
 account, register the server again under another name with
-`serve --config <file>`.
+`serve --config <file>` ([how to write it](#register-another-account)).
 
 ## A principal that can only read
 
@@ -258,6 +258,35 @@ one you have allowed. A one-shot run has nobody to ask and refuses instead: pass
 `--allow 'mcp__bucket-mcp__*'`, and `--writable` as well if your config turns
 read-only on. A tool call is cut off after 60 seconds: raise
 `[mcp].call_timeout_sec` for large downloads.
+
+### Register another account
+
+Make another config, and add a registration under another name that points at it
+with `--config`. In a JSON registration (here nagent's `mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "bucket-mcp": { "command": "/opt/homebrew/bin/bucket-mcp", "args": ["serve"] },
+    "bucket-mcp-other": {
+      "command": "/opt/homebrew/bin/bucket-mcp",
+      "args": ["serve", "--config", "/Users/<user>/.config/bucket-mcp/other.toml"]
+    }
+  }
+}
+```
+
+- `--config` and the file are separate elements of `args`. Written as one,
+  `"--config <file>"`, the server fails to start with `unknown flag`: an MCP
+  client does not pass `args` through a shell, so one element is one argument.
+- Write the file's absolute path. The server expands a leading `~/`, but not
+  environment variables such as `$HOME`.
+
+In Claude Code, this command adds it:
+
+```bash
+claude mcp add -s user bucket-mcp-other -- /opt/homebrew/bin/bucket-mcp serve --config ~/.config/bucket-mcp/other.toml
+```
 
 ### What the sandbox must not write
 

@@ -2,12 +2,16 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
+	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // Version is set at build time with -ldflags "-X .../cmd.Version=<vX.Y.Z>".
@@ -54,8 +58,20 @@ sandbox, is the only one that opens them.`,
 	root.SetIn(s.in)
 	root.SetOut(s.out)
 	root.SetErr(s.err)
+	root.SetFlagErrorFunc(flagError) // the subcommands inherit it
 	root.AddCommand(newServe(s), newDoctor())
 	return root
+}
+
+// flagError explains the mistake an MCP registration invites: "--config <file>"
+// written as one element of args arrives as one argument, and all of it is
+// taken for the flag's name.
+func flagError(_ *cobra.Command, err error) error {
+	var unknown *pflag.NotExistError
+	if errors.As(err, &unknown) && strings.ContainsFunc(unknown.GetSpecifiedName(), unicode.IsSpace) {
+		return fmt.Errorf("%w; a flag and its value must be separate arguments: in an MCP registration, separate elements of args, as in \"--config\", \"<file>\"", err)
+	}
+	return err
 }
 
 // Execute runs the command line and exits.

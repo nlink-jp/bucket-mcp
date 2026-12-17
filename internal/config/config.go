@@ -98,6 +98,20 @@ func DefaultPath() (string, error) {
 	return filepath.Join(home, ".config", "bucket-mcp", "config.toml"), nil
 }
 
+// expandHome replaces a leading ~/ with the home directory. An MCP client
+// starts the server without a shell, so nothing else would do it. No other
+// shell notation is expanded.
+func expandHome(path string) (string, error) {
+	if len(path) < 2 || path[0] != '~' || !os.IsPathSeparator(path[1]) {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", errors.New("the home directory is unknown; give --config an absolute path")
+	}
+	return filepath.Join(home, path[2:]), nil
+}
+
 // Load reads the config. named says the operator gave path with --config: then
 // only that file counts, and one that is not there is an error rather than a
 // reason to run as whoever the default file names.
@@ -111,10 +125,19 @@ func Load(path string, named bool) (*Config, error) {
 			return nil, err
 		}
 		path = p
+	} else {
+		p, err := expandHome(path)
+		if err != nil {
+			return nil, err
+		}
+		path = p
 	}
 	var f file
 	if _, err := toml.DecodeFile(path, &f); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if named && !filepath.IsAbs(path) {
+				return nil, fmt.Errorf("config %s does not exist; give an absolute path (only a leading ~/ is expanded)", path)
+			}
 			if named {
 				return nil, fmt.Errorf("config %s does not exist", path)
 			}
