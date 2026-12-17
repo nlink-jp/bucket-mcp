@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nlink-jp/bucket-mcp/internal/store"
@@ -121,6 +122,9 @@ func TestAListsPinOpens(t *testing.T) {
 	}
 	if _, err := s.Open(ctx, store.Ref{Bucket: "bkt", Key: "a"}, p.Entries[0].Pin, nil); code(err) != toolerr.CodeAccessDenied {
 		t.Errorf("%v", err)
+	}
+	if fields := f.requests[0].URL.Query().Get("fields"); !strings.Contains(fields, ",crc32c,kmsKeyName)") {
+		t.Errorf("asked for %s", fields)
 	}
 	if g := f.requests[1].URL.Query().Get("generation"); g != "17" {
 		t.Errorf("generation %q", g)

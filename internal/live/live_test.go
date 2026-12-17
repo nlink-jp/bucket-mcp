@@ -644,7 +644,7 @@ func checkMany(t *testing.T, s *server, p provider) {
 			for _, o := range within(after, before) {
 				want = append(want, o.key)
 			}
-			for args := query(after, before, object{"max_entries": 700}); ; {
+			for args := query(after, before, object{"delimiter": "", "max_entries": 700}); ; {
 				r := s.ok("list_objects", args)
 				for _, o := range r["objects"].([]any) {
 					got = append(got, o.(object)["key"].(string))

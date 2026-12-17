@@ -97,8 +97,9 @@ The files go into a folder made for the call, <work_dir>/bucket-mcp/batch-….
 They are named 000001-<end of the key>, in the order of the keys, so sorting
 the names sorts logs by time. Characters other than A-Z a-z 0-9 . _ - = @ +
 become _. The index, batch-….jsonl beside the folder, has one JSON line per
-object: file, key, size, updated, etag, generation (GCS) and sha256. To read a
-folder of gzip files: gzip -dc <folder>/*. Nothing is decompressed or joined.
+object: file, key, size, updated, etag, generation (GCS) and sha256. Nothing is
+decompressed or joined; for a folder of gzip files: cd <folder> && gzip -dc *
+(with the folder's path before the *, the command can get too long).
 
 A call stops, with truncated true and the reason in stopped_by, at:
 - max_objects or max_bytes: the limits below
@@ -107,15 +108,15 @@ A call stops, with truncated true and the reason in stopped_by, at:
 - error: something no object is to blame for, such as expired credentials;
   error says what. Put it right, then go on
 Call again with the same arguments and continuation_token for the rest, which
-goes into another folder. Nothing is fetched twice, and nothing is left out.
+goes into another folder. No object is in two answers, and none is left out.
 
 One object's failure does not stop the others. failed counts them, failures
 shows the first %[12]d with their keys, and the index has every one, as a line
 with code and message and no file. The next call does not try them again: use
 download_object for those that matter. An object larger than %[11]d bytes is a failure
-of this kind (too_large); so is one still arriving when the time was over
-(timed_out), which on a line slower than about 0.3 MiB a second can be all of
-them. On S3 only one refusal in a call is looked into for a missing KMS
+of this kind (too_large); so is one that had been arriving for 30 seconds when
+the call's time was over (timed_out; younger ones are left to the next call),
+which on a line slower than about 0.3 MiB a second can be all of them. On S3 only one refusal in a call is looked into for a missing KMS
 permission: if any failure names kms:Decrypt, take it as the cause of the other
 access_denied too.
 

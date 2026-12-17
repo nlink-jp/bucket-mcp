@@ -123,6 +123,10 @@ func TestAKeyRangeNeedsTheOrder(t *testing.T) {
 			t.Errorf("%q without a range: %+v, %v", keys, p, err)
 		}
 	}
+	s, _ := newFake(t, list("a", "n")) // before the start
+	if _, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 9, After: "m"}); code(err) != toolerr.CodeUpstreamError {
+		t.Errorf("%v", err)
+	}
 	s, f := newFake(t, answer{status: 500})
 	for _, q := range []store.ListQuery{{Bucket: "bkt", Max: 1, After: "a"}, {Bucket: "bkt", Max: 1, Before: "a"}} {
 		if _, err := s.ListVersions(ctx, q); code(err) != toolerr.CodeInternalError || len(f.requests) != 0 {

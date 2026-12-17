@@ -220,6 +220,26 @@ func TestDownloadObjectsGoesOn(t *testing.T) {
 	}
 }
 
+// The call's and the config's limits are the ones that hold.
+func TestDownloadObjectsHoldsItsLimits(t *testing.T) {
+	s := shelve(nil, "p/a", "p/b", "p/c", "p/d")
+	s.entries[1].Size = limits.DownloadMaxBytes + 1
+	c := tooltest.Open(t, build(Stores{objuri.S3: s}))
+	r := succeed[batchResult](t, c, "download_objects", downloadArgsOf("s3://bkt/p/", t.TempDir(), `,"max_objects":3`))
+	if r.Stored != 2 || r.StoppedBy != "max_objects" || r.LastKey != "p/c" || r.Failed != 1 || r.Failures[0].Code != toolerr.CodeTooLarge || fmt.Sprint(r.Failures[0].Details["max"]) != fmt.Sprint(limits.DownloadMaxBytes) {
+		t.Errorf("%+v", r)
+	}
+	s = shelve(nil)
+	for i := range 5 {
+		k := fmt.Sprintf("p/%d%s", i, strings.Repeat("x", 2900)) // three of these exceed 8192
+		s.entries = append(s.entries, store.Entry{Key: k, Size: int64(len("content of " + k))})
+	}
+	c = tooltest.Open(t, build(Stores{objuri.S3: s}))
+	if r := succeed[batchResult](t, c, "download_objects", downloadArgsOf("s3://bkt/p/", t.TempDir(), "")); r.Stored != 2 || r.StoppedBy != "max_bytes" {
+		t.Errorf("%d stored, %s", r.Stored, r.StoppedBy)
+	}
+}
+
 func TestDownloadObjectsRefusesBeforeItSends(t *testing.T) {
 	s := shelve(nil, "p/a")
 	c := tooltest.Open(t, build(Stores{objuri.S3: s}))

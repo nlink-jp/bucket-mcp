@@ -201,12 +201,23 @@ func TestABatchsPlaceIsJudged(t *testing.T) {
 	}
 
 	// The folder and each file are judged again, by the names the kernel has.
-	for _, refuse := range []string{"beneath", "path"} {
+	for _, refuse := range []string{"beneath", "beneath, once made", "path"} {
 		dir := t.TempDir()
 		b := openBatch(t, dir)
-		b.place.judge = picky{b.place.judge, refuse}
+		made := false
+		step(t, &beforeFolder, func() { made = true })
+		b.place.judge = picky{b.place.judge, refuse, &made}
 		if _, err := add(b, 1, "k", "x"); code(err) != workdir.CodeDenied {
 			t.Errorf("%s: %v", refuse, err)
+		}
+		if made == (refuse == "beneath") {
+			t.Errorf("%s: made %v", refuse, made)
+		}
+		if refuse != "path" && names(t, dir) != "" {
+			t.Errorf("%s: left %s", refuse, names(t, dir))
+		}
+		if err := b.Index(ctx, []byte("{}\n")); (code(err) == workdir.CodeDenied) != (refuse == "path") {
+			t.Errorf("%s: the index: %v", refuse, err)
 		}
 		if err := b.Discard(); err != nil || names(t, dir) != "" {
 			t.Errorf("%s: %v, left %s", refuse, err, names(t, dir))
@@ -218,10 +229,11 @@ func TestABatchsPlaceIsJudged(t *testing.T) {
 type picky struct {
 	Judge
 	refuse string
+	made   *bool
 }
 
 func (p picky) CheckBeneath(dir string) error {
-	if p.refuse == "beneath" && strings.Contains(dir, "batch-") {
+	if (p.refuse == "beneath" || p.refuse == "beneath, once made" && *p.made) && strings.Contains(dir, "batch-") {
 		return mcptool.NewError(workdir.CodeDenied, "no")
 	}
 	return p.Judge.CheckBeneath(dir)
@@ -249,6 +261,20 @@ func TestDiscardDeletesOnlyWhatIsOurs(t *testing.T) {
 	}
 	if err := b.Discard(); err != nil || fmt.Sprint(inside(t, b)) != "[theirs]" || names(t, dir) != filepath.Base(rel) {
 		t.Errorf("%v, left: %v", err, inside(t, b))
+	}
+
+	// A folder that is there already is not taken over.
+	dir = t.TempDir()
+	b = openBatch(t, dir)
+	_, abs = b.Folder()
+	if err := os.Mkdir(abs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(b, 1, "k", "x"); code(err) != toolerr.CodeFileExists {
+		t.Errorf("%v", err)
+	}
+	if err := b.Discard(); err != nil || names(t, dir) == "" {
+		t.Errorf("%v, left %q", err, names(t, dir))
 	}
 
 	// What was put in the folder's place stays.

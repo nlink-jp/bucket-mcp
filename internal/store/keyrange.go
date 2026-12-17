@@ -22,7 +22,8 @@ func (q ListQuery) Within(p Page) (Page, error) {
 	var kept []Entry
 	last := ""
 	for i, e := range p.Entries {
-		if i > 0 && e.Key <= last {
+		// Upstream was asked to start at After, so nothing comes before it.
+		if i > 0 && e.Key <= last || e.Key < q.After {
 			return Page{}, outOfOrder
 		}
 		last = e.Key
@@ -30,7 +31,7 @@ func (q ListQuery) Within(p Page) (Page, error) {
 			p.Next = ""
 			continue // the rest is still checked for its order
 		}
-		if e.Key > q.After {
+		if e.Key != q.After {
 			kept = append(kept, e)
 		}
 	}

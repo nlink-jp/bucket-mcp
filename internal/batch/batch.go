@@ -235,8 +235,15 @@ func (r *run) take(e store.Entry) string {
 	r.begun, r.begunSum = r.begun+1, r.begunSum+e.Size
 	r.inFlight, r.bytes = r.inFlight+1, r.bytes+e.Size
 	go func() {
+		defer func() {
+			// Out of reach of the server's own guard, which keeps a panic to
+			// one call.
+			if recover() != nil {
+				it.File, it.SHA256, it.Err = "", "", toolError(errors.New("panic"))
+			}
+			r.done <- it
+		}()
 		it.File, it.SHA256, it.Err = r.fetch(n, e)
-		r.done <- it
 	}()
 	return ""
 }

@@ -9,6 +9,8 @@ import (
 	"io"
 	"maps"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/nlink-jp/mcptool"
 
+	"github.com/nlink-jp/bucket-mcp/internal/save"
 	"github.com/nlink-jp/bucket-mcp/internal/store"
 	"github.com/nlink-jp/bucket-mcp/internal/toolerr"
 )
@@ -130,6 +133,7 @@ func (s *shelf) Stat(_ context.Context, r store.Ref) (store.Object, error) {
 // memory is a Sink that keeps what it gets.
 type memory struct {
 	mu        sync.Mutex
+	given     []string // size and checksum of each Write
 	files     map[string]string
 	index     []byte
 	discarded bool
@@ -138,7 +142,10 @@ type memory struct {
 	failRm    error
 }
 
-func (m *memory) Write(ctx context.Context, n int, key string, body io.Reader, _ int64, _ string) (string, string, error) {
+func (m *memory) Write(ctx context.Context, n int, key string, body io.Reader, size int64, crc32c string) (string, string, error) {
+	m.mu.Lock()
+	m.given = append(m.given, fmt.Sprint(key, " ", size, " ", crc32c))
+	m.mu.Unlock()
 	b, err := io.ReadAll(body)
 	if c := store.Cancelled(ctx); c != nil {
 		return "", "", c
@@ -444,6 +451,19 @@ func TestWhatStopsACall(t *testing.T) {
 		}
 	}
 
+	// After it nothing more is begun: there is room for 16, and 10 stops it.
+	synctest.Test(t, func(t *testing.T) {
+		s := &shelf{entries: numbered(200), open: func(ctx context.Context, e store.Entry, _ store.Pin, _ int) error {
+			if e.Key == "p/00010" {
+				return fail(toolerr.CodeAuthError)
+			}
+			return wait(ctx, time.Second)
+		}}
+		if _, err := Run(context.Background(), s, &memory{}, Query{}, wide); err != nil || len(s.opens) > 2*parallel {
+			t.Errorf("%v, %d begun", err, len(s.opens))
+		}
+	})
+
 	// The same from the Sink.
 	s, m := &shelf{entries: numbered(50)}, &memory{write: func(key string) error {
 		if key == "p/00010" {
@@ -483,6 +503,32 @@ func TestAListsFailure(t *testing.T) {
 	}
 	check(t, s, m, Query{}, r)
 
+	// An object left to the next call comes before the list's failure: the time
+	// is what stopped the call, and there is no error to tell.
+	synctest.Test(t, func(t *testing.T) {
+		s := &shelf{entries: numbered(1500), list: func(ctx context.Context, page int) error {
+			if page == 2 {
+				_ = wait(ctx, 20*time.Second)
+				return theirs
+			}
+			return nil
+		}, open: func(ctx context.Context, e store.Entry, _ store.Pin, _ int) error {
+			switch {
+			case e.Key == "p/00990":
+				return wait(ctx, time.Hour)
+			case e.Key < "p/00990":
+				return wait(ctx, 400*time.Millisecond) // 990 of them take 25 seconds
+			}
+			return nil
+		}}
+		m := &memory{}
+		r, err := Run(context.Background(), s, m, Query{}, wide)
+		if err != nil || r.Stopped != StoppedTime || r.Err != nil || r.Last != "p/00989" {
+			t.Errorf("%v: %s %v, last %s", err, r.Stopped, r.Err, r.Last)
+		}
+		check(t, s, m, Query{}, r)
+	})
+
 	s = &shelf{entries: numbered(5), list: func(context.Context, int) error { return theirs }}
 	if _, err := Run(context.Background(), s, &memory{}, Query{}, wide); err != theirs {
 		t.Errorf("%v", err)
@@ -505,11 +551,17 @@ func TestAListOutOfOrder(t *testing.T) {
 			}
 		}
 	}
+	// One before the key the call goes on from, at the head of the second page.
+	entries := numbered(1500)
+	entries[1002].Key = "p/000005"
+	if _, err := Run(context.Background(), &shelf{entries: entries}, &memory{}, Query{Resume: "p/00001"}, wide); !store.IsOutOfOrder(err) {
+		t.Errorf("%v", err)
+	}
 	// Before the start, and as the provider's own check tells it.
 	if _, err := Run(context.Background(), &shelf{entries: numbered(3), raw: true}, &memory{}, Query{Resume: "p/00001"}, wide); !store.IsOutOfOrder(err) {
 		t.Errorf("%v", err)
 	}
-	entries := numbered(1500)
+	entries = numbered(1500)
 	entries[1400].Key = "p/"
 	m := &memory{}
 	if _, err := Run(context.Background(), &shelf{entries: entries}, m, Query{Before: "q"}, wide); !store.IsOutOfOrder(err) || !m.discarded {
@@ -541,6 +593,22 @@ func TestAccessDenied(t *testing.T) {
 		if it.Err != want || s.opens[it.Key] != tries {
 			t.Errorf("%s: %v, %d tries", it.Key, it.Err, s.opens[it.Key])
 		}
+	}
+
+	// What the list says of an object is what its content is held against, also
+	// when it was looked into.
+	e := store.Entry{Key: "a", Size: 1, ETag: "e", CRC32C: "AAAAAA==", Pin: store.Pin{ETag: "old"}}
+	m := &memory{}
+	s = &shelf{entries: []store.Entry{e}, stat: func(store.Entry) (store.Object, error) {
+		return store.Object{Size: 2, ETag: "e", CRC32C: "other", Pin: store.Pin{ETag: "new"}}, nil
+	}, open: func(_ context.Context, _ store.Entry, p store.Pin, _ int) error {
+		if p.ETag == "old" {
+			return denied
+		}
+		return nil
+	}}
+	if _, err := Run(context.Background(), s, m, Query{}, wide); err != nil || fmt.Sprint(m.given) != "[a 1 AAAAAA==]" {
+		t.Errorf("%v, %v", err, m.given)
 	}
 
 	for name, c := range map[string]struct {
@@ -764,4 +832,56 @@ func TestWhenTheSinkFails(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+}
+
+// A panic in a fetch stops the call, not the server.
+func TestAPanicStaysInTheCall(t *testing.T) {
+	s := &shelf{entries: numbered(5), open: func(_ context.Context, e store.Entry, _ store.Pin, _ int) error {
+		if e.Key == "p/00002" {
+			panic("MARK")
+		}
+		return nil
+	}}
+	m := &memory{}
+	r, err := Run(context.Background(), s, m, Query{}, wide)
+	if err != nil || r.Stopped != StoppedError || r.Err.Code != toolerr.CodeInternalError || strings.Contains(r.Err.Message, "MARK") || r.Last != "p/00001" {
+		t.Errorf("%v, %+v", err, r)
+	}
+	check(t, s, m, Query{}, r)
+}
+
+// anywhere is a work directory that nothing speaks against.
+type anywhere struct{}
+
+func (anywhere) Validate(dir string) (string, error)       { return dir, nil }
+func (anywhere) CheckBeneath(string) error                 { return nil }
+func (anywhere) LocalPath(string, string) (string, string) { return "", "" }
+
+// With the real Sink: cancelled at any moment, the directory is as it was.
+func TestACancelledCallLeavesNoFile(t *testing.T) {
+	for i := range 60 {
+		dir := t.TempDir()
+		dst, err := save.OpenBatch(anywhere{}, dir, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		entries := numbered(400)
+		for i := range entries {
+			entries[i].Size = int64(len(entries[i].Key)) // what the shelf gives
+		}
+		s := &shelf{entries: entries, open: func(ctx context.Context, e store.Entry, _ store.Pin, _ int) error {
+			if e.Key == fmt.Sprintf("p/%05d", i*6) {
+				cancel()
+			}
+			return nil
+		}}
+		_, err = Run(ctx, s, dst, Query{}, wide)
+		es, _ := os.ReadDir(filepath.Join(dir, save.Subdir))
+		if code(err) != toolerr.CodeCancelled || len(es) != 0 || s.now != 0 {
+			t.Errorf("at %d: %v, left %v, %d running", i*6, err, es, s.now)
+		}
+		cancel()
+		_ = dst.Close()
+	}
 }
