@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
 ### Added
 
 - README: how to register another account with `--config`.
