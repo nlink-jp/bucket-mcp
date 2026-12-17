@@ -364,7 +364,8 @@ macOS (arm64): every tool against real S3 and GCS buckets, and listing buckets
 and reading an object from sandboxed Claude Code and nagent sessions. Linux: the
 tests, with no real bucket. Windows: the build is published but has not been run.
 The records are in docs/en/work: [the tools](docs/en/work/phase3-check.md),
-[`doctor` and KMS](docs/en/work/phase5-measurement.md).
+[`doctor` and KMS](docs/en/work/phase5-measurement.md),
+[many objects](docs/en/work/phase6-measurement.md).
 
 ## Documents
 

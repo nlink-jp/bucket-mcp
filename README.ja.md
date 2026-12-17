@@ -339,7 +339,8 @@ macOS（arm64）では、すべてのツールを実物の S3 と GCS のバケ�
 オブジェクトの読み取りは、サンドボックスを有効にした Claude Code と nagent のセッションからも
 確かめた。Linux では試験だけを流し、実物のバケットは読んでいない。Windows 版は配布するが、
 動かしていない。記録は docs/ja/work にある（[ツール](docs/ja/work/phase3-check.ja.md)、
-[`doctor` と KMS](docs/ja/work/phase5-measurement.ja.md)）。
+[`doctor` と KMS](docs/ja/work/phase5-measurement.ja.md)、
+[多数のオブジェクト](docs/ja/work/phase6-measurement.ja.md)）。
 
 ## 文書
 

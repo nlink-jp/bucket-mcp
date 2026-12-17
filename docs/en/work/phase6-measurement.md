@@ -72,7 +72,50 @@ file's MD5 matched the list's ETag, and its sha256 the index. No failures. The l
 | Everything | 8,998 | 1 | 27 seconds |
 | Everything, 2,500 at a time | 8,998 | 4 | 22 seconds in all |
 
+## Where a GCS list starts and ends
+
+The JSON API called directly, not through this server, on the 1,209 objects of a test bucket in the Tokyo region. It agrees with what the
+design rests on (detailed design §4.3 and §6.2).
+
+| Checked | Result |
+|---|---|
+| `startOffset` with a key that exists | Starts at that key (included) |
+| `startOffset` with part of a key (`…2026-12-03`) | Starts at that day's first object |
+| `endOffset` with a key that exists | That key is not included, everything before it is |
+| Both sent with every page, 7 at a time to the end | 35 pages, the 240 objects of the range |
+| A continuation token with a `startOffset` after its place | Moves on to `startOffset` (unlike S3, the token is not all that counts). With the same value, an earlier one or none, the token goes on |
+| `startOffset` before the prefix, and after it | Everything, and nothing |
+| Order | Ascending by bytes |
+| `crc32c` in the list | On all 1,209 |
+
+## Against test buckets (`make live`)
+
+S3 and GCS held 1,200 objects named like logs, keys that are hard on file names (the same name at two levels, `CLAUDE.md`, `?`, `#`, `//`, Japanese; on S3 a
+control character and a line break), a folder object, one of 0 bytes, one a byte above 64 MiB and one in an archive class. What is right came from the lists of
+the aws CLI and gcloud storage as the same principal (key, size, MD5). Everything agreed on both.
+
+| Checked | S3 | GCS |
+|---|---|---|
+| Ranges of `list_objects` (10 values for each end, combined) | Agree | Agree |
+| `download_objects`, everything in one call | 1,210 objects, 2.8 seconds | 1,209 objects, 2.2 seconds |
+| The same, 500 at a time | 3 calls, 3.0 seconds | 3 calls, 2.1 seconds |
+| The same, one by one through the special keys (on S3, going on from a key with a line break) | 12 calls, agree | 11 calls, agree |
+| The one above 64 MiB | `too_large` | `too_large` |
+| The one in an archive class | `archived` | Saved (GCS reads it as it is) |
+| Two objects encrypted with KMS, by a principal without the key | Both `access_denied`, one of them naming `kms:Decrypt` (as designed) | Not tried |
+| `download_object`, 64 MiB | 0.7 to 1.1 seconds | 0.7 to 0.8 seconds |
+
+## From an agent
+
+The built server was registered and the agent was asked only to fetch the CloudFront logs of 15 and 16 December. Both worked out the right range themselves and
+fetched all 249 objects with one `download_objects`.
+
+| What ran | Calls | Time in all |
+|---|---|---|
+| Claude Code (Sonnet) | One `download_objects` | 8 seconds |
+| nagent (a local model) | Two `list_objects`, one a day, then one `download_objects` | 8 minutes (nearly all of it the model's) |
+
 ## Not measured
 
-- The transfer speed of large objects. The largest in the buckets at hand was 0.6 MB
-- What GCS's `startOffset` and `endOffset` do in practice. To be measured with test buckets (development plan, Phase 6)
+- `kmsKeyName` in a GCS list: no object encrypted with a customer-managed key was put on GCS
+- Transfers of objects larger than 64 MiB
