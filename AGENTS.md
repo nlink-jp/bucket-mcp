@@ -38,7 +38,8 @@ internal/textpage/   text or not, and cutting at character boundaries (pure)
 internal/store/      what both providers share: types, continuation tokens, bounded lists, body reads
 internal/gcsstore/   GCS over its JSON API; tokens from the user's ADC
 internal/s3store/    S3 over the AWS SDK; one profile, region discovery
-internal/save/       downloads into <work_dir>/bucket-mcp/, judged by pathguard
+internal/save/       downloads into <work_dir>/bucket-mcp/, judged by pathguard; batch.go is download_objects' folder and index
+internal/batch/      download_objects: the list, 16 fetches at a time, when to stop and where to go on
 internal/tools/      the MCP tools and get_usage
 internal/live/       the live test (build tag live)
 internal/childtest/  runs a test in a child with a temporary HOME and no network
@@ -66,6 +67,11 @@ config.example.toml  template
   body that stalls.
 - S3's `Pin.Version` is set only when the caller named a version: sending the
   one Stat returned needs `s3:GetObjectVersion`.
+- `batch` goes on by key, so everything it handles is one unbroken run from the
+  start of the list, and what came of it is decided only after every fetch has
+  ended (design §13.3, step 7). Its tests run on a fake clock (`testing/synctest`).
+- `errors.Is` on two mcptool errors compares their codes. `store.IsOutOfOrder`
+  is there because that refusal must be told from other `upstream_error`s.
 - Errors from getting AWS credentials are marked and do not unwrap. Keep it so:
   the SDK would retry on what it finds inside, and their text can hold the
   output of `credential_process`.

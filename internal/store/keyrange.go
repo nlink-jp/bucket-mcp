@@ -1,6 +1,8 @@
 package store
 
 import (
+	"errors"
+
 	"github.com/nlink-jp/mcptool"
 
 	"github.com/nlink-jp/bucket-mcp/internal/toolerr"
@@ -21,7 +23,7 @@ func (q ListQuery) Within(p Page) (Page, error) {
 	last := ""
 	for i, e := range p.Entries {
 		if i > 0 && e.Key <= last {
-			return Page{}, OutOfOrder()
+			return Page{}, outOfOrder
 		}
 		last = e.Key
 		if q.Before != "" && e.Key >= q.Before {
@@ -36,9 +38,16 @@ func (q ListQuery) Within(p Page) (Page, error) {
 	return p, nil
 }
 
+var outOfOrder = mcptool.NewError(toolerr.CodeUpstreamError, "the provider's list is not in the order of its keys, so it cannot be gone through by key")
+
 // OutOfOrder is the refusal of a list whose keys do not ascend.
-func OutOfOrder() error {
-	return mcptool.NewError(toolerr.CodeUpstreamError, "the provider's list is not in the order of its keys, so a key range cannot be taken from it")
+func OutOfOrder() error { return outOfOrder }
+
+// IsOutOfOrder tells that refusal from other upstream errors, which errors.Is
+// does not: it goes by the code.
+func IsOutOfOrder(err error) bool {
+	var e *mcptool.Error
+	return errors.As(err, &e) && e == outOfOrder
 }
 
 // NoRange is the refusal of a key range by ListVersions, which no tool sends.

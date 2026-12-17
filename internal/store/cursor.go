@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"unicode/utf8"
 
 	"github.com/nlink-jp/mcptool"
 
@@ -58,7 +59,7 @@ func Unseal(query []byte, token string) (string, error) {
 	}
 	var c cursor
 	b, err := base64.RawURLEncoding.Strict().DecodeString(token)
-	if err != nil || json.Unmarshal(b, &c) != nil || c.V != cursorVersion || c.T == "" {
+	if err != nil || !utf8.Valid(b) || json.Unmarshal(b, &c) != nil || c.V != cursorVersion || c.T == "" {
 		return "", badCursor("continuation_token is not one this server gave")
 	}
 	if string(c.Q) != string(query) {

@@ -17,6 +17,7 @@ process that opens them.
 | `stat_object` | One object's metadata |
 | `read_object` | An object's UTF-8 text, a page at a time |
 | `download_object` | One object, as it is, into `<work_dir>/bucket-mcp/` |
+| `download_objects` | Many objects in one call, into a new folder there ([how](#many-objects-at-once)) |
 | `get_usage` | The full reference and the error table |
 
 Objects are named `s3://bucket/key` and `gs://bucket/key`; the key is taken
@@ -30,6 +31,36 @@ requests, transfer and retrieval.
 There is no tool that writes, deletes, or makes a signed URL, and no list of
 allowed buckets: what can be read is decided by the permissions of the
 principal you configure.
+
+## Many objects at once
+
+Every call costs an agent far more time than the download itself: on a local
+model with automatic approval we measured about 30 seconds a call, of which 0.2
+were S3. So a period of logs is one call, not one per file:
+
+```json
+{
+  "uri": "s3://example-logs/E1ABC.",
+  "key_after": "E1ABC.2026-12-16",
+  "key_before": "E1ABC.2026-12-18",
+  "work_dir": "/path/to/your/session"
+}
+```
+
+takes two days of CloudFront logs. Both ends are keys, or beginnings of them;
+neither is included. Only names are compared, so this works where the time is in
+the key, from the year down.
+
+- The files go into `bucket-mcp/batch-<time>-<random>/`, named
+  `000001-<end of the key>` in the order of the keys. The server picks the names:
+  a key can be chosen by whoever writes to the bucket, and a file called
+  `CLAUDE.md` is read as instructions by some agents.
+- `batch-….jsonl` beside the folder has a line per object: its file, key, size,
+  time and SHA-256, or why it failed.
+- A call takes at most 10,000 objects and 1 GiB (`batch_max_objects`,
+  `batch_max_bytes`) and about 40 seconds, and says how to go on if more remains.
+- One object's failure does not stop the others. Objects above 64 MiB are listed
+  as failures: take those with `download_object`.
 
 ## Install
 
@@ -257,7 +288,8 @@ read-only it asks before every call of an MCP tool, reading ones included, even
 one you have allowed. A one-shot run has nobody to ask and refuses instead: pass
 `--allow 'mcp__bucket-mcp__*'`, and `--writable` as well if your config turns
 read-only on. A tool call is cut off after 60 seconds: raise
-`[mcp].call_timeout_sec` for large downloads.
+`[mcp].call_timeout_sec` for large downloads with `download_object`. Do not set it
+below 60: `download_objects` can take 50, and nagent stops a server that exceeds it.
 
 ### Register another account
 
@@ -302,25 +334,29 @@ a command outside the sandbox with your credentials:
   as in `config`
 - `~/.config/gcloud/application_default_credentials.json`
 
-## Letting `download_object` run without asking
+## Letting the downloads run without asking
 
-The other tools only read. `download_object` writes, within these limits:
+The other tools only read. `download_object` and `download_objects` write, within
+these limits:
 
-- only directly under `<work_dir>/bucket-mcp/`, never through a link there, and
-  never into this server's own config directory or a place that holds
+- only under `<work_dir>/bucket-mcp/` (`download_objects` in a folder it makes for
+  the call), never through a link there, and never into this server's own config directory or a place that holds
   credentials or settings
-- an existing file is replaced only with `overwrite`
+- an existing file is replaced only by `download_object` with `overwrite`
 - a file appears under its name only when it is complete and its size matches,
   and its checksum too where the provider gives one for the whole object (S3
   may give none for an object uploaded in parts)
-- at most `download_max_bytes` (1 GiB unless you change it) per call
+- at most `download_max_bytes` (1 GiB unless you change it) per call of
+  `download_object`, and `batch_max_bytes` (likewise) per call of `download_objects`.
+  Nothing limits how many calls are made
 
-It does not judge the content: an object written by someone else reaches your
+They do not judge the content: an object written by someone else reaches your
 disk as it is, and the agent may read it. Reading another party's bucket, by any
 of the tools, also leaves your principal and address in its owner's logs.
 
 If the server is killed in the middle of a download, a `.bucket-mcp-*.part`
-file or an empty file can remain. Neither is removed later.
+file or an empty file can remain, and so can a `batch-…` folder without its
+`.jsonl`. None is removed later.
 
 ## Checked on
 

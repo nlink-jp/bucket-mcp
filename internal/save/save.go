@@ -1,5 +1,5 @@
-// Package save writes a downloaded object to <work_dir>/bucket-mcp/ and
-// nowhere else (design §9).
+// Package save writes downloaded objects to <work_dir>/bucket-mcp/ and nowhere
+// else (design §9).
 //
 // The server runs outside the caller's sandbox, and the work directory is
 // writable from inside it, so what is found there is input. The directory is
@@ -46,9 +46,17 @@ type Target struct {
 	WorkDir string // as the kernel names it
 	Path    string // absolute
 
-	root      *os.Root // <work_dir>/bucket-mcp
+	root      *os.Root // the directory name is in
 	name      string
 	overwrite bool
+}
+
+// place is <work_dir>/bucket-mcp, opened and judged.
+type place struct {
+	workDir string // as the kernel names it
+	path    string // absolute, likewise
+	root    *os.Root
+	judge   Judge
 }
 
 // Rel is the file's path from the work directory.
@@ -61,6 +69,30 @@ func (t *Target) Close() error { return t.root.Close() }
 // makes the bucket-mcp directory when it is missing. A file that is already
 // there is refused here, before anything is fetched.
 func Open(j Judge, dir, name string, overwrite bool) (*Target, error) {
+	p, err := openPlace(j, dir)
+	if err != nil {
+		return nil, err
+	}
+	t := &Target{WorkDir: p.workDir, Path: filepath.Join(p.path, name), root: p.root, name: name, overwrite: overwrite}
+	if err = judged(j, t.Path); err == nil {
+		err = t.free()
+	}
+	if err != nil {
+		_ = p.root.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
+// judged refuses a file that may not be written where path says.
+func judged(j Judge, path string) error {
+	if reason, why := j.LocalPath(path, path); why != "" {
+		return mcptool.NewError(codeDenied, "the file is refused: "+why).With("reason", reason).With("path", path)
+	}
+	return nil
+}
+
+func openPlace(j Judge, dir string) (*place, error) {
 	wd, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, failed("the work directory cannot be opened", err)
@@ -92,32 +124,37 @@ func Open(j Judge, dir, name string, overwrite bool) (*Target, error) {
 		return nil, mcptool.NewError(codeDenied, "bucket-mcp in the work directory is not a directory").With("reason", "not_a_directory").With("kind", kind(fi))
 	}
 	beforeOpen()
-	root, err := wd.OpenRoot(Subdir)
+	root, sub, err := openJudged(j, wd, Subdir, filepath.Join(real, Subdir), fi, "the bucket-mcp directory")
 	if err != nil {
-		return nil, failed("the bucket-mcp directory cannot be opened", err)
+		return nil, err
 	}
-	t := &Target{WorkDir: real, root: root, name: name, overwrite: overwrite}
-	sub, opened, err := identify(root, filepath.Join(real, Subdir))
+	return &place{workDir: real, path: sub, root: root, judge: j}, nil
+}
+
+// openJudged opens the directory name of in, which has to be fi still, and
+// judges the path the kernel has for it. path is where it should be, what says
+// it in a message.
+func openJudged(j Judge, in *os.Root, name, path string, fi fs.FileInfo, what string) (*os.Root, string, error) {
+	root, err := in.OpenRoot(name)
+	if err != nil {
+		return nil, "", failed(what+" cannot be opened", err)
+	}
+	real, opened, err := identify(root, path)
 	switch {
 	case err != nil:
-		err = failed("the bucket-mcp directory cannot be identified", err)
+		err = failed(what+" cannot be identified", err)
 	case !os.SameFile(fi, opened):
-		err = mcptool.NewError(codeDenied, "bucket-mcp in the work directory was replaced while it was being opened").With("reason", "replaced")
+		err = mcptool.NewError(codeDenied, what+" was replaced while it was being opened").With("reason", "replaced")
 	default:
-		t.Path = filepath.Join(sub, name)
-		if err = j.CheckBeneath(sub); err != nil {
+		if err = j.CheckBeneath(real); err != nil {
 			err = denied(err)
-		} else if reason, why := j.LocalPath(t.Path, t.Path); why != "" {
-			err = mcptool.NewError(codeDenied, "the file is refused: "+why).With("reason", reason).With("path", t.Path)
-		} else {
-			err = t.free()
 		}
 	}
 	if err != nil {
 		_ = root.Close()
-		return nil, err
+		return nil, "", err
 	}
-	return t, nil
+	return root, real, nil
 }
 
 // identify names an open directory as the kernel does.

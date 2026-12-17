@@ -6,6 +6,7 @@ import (
 
 	"github.com/nlink-jp/mcptool/workdir"
 
+	"github.com/nlink-jp/bucket-mcp/internal/batch"
 	"github.com/nlink-jp/bucket-mcp/internal/objuri"
 	"github.com/nlink-jp/bucket-mcp/internal/store"
 	"github.com/nlink-jp/bucket-mcp/internal/textpage"
@@ -64,6 +65,10 @@ byte for byte: do not percent-encode it; ? and # are ordinary characters.
   required: the absolute path of a directory you can read back. The name is
   what follows the last / of the key, unless filename is given. An existing
   file is refused unless overwrite is true.
+- download_objects(uri, work_dir, key_after, key_before, max_objects,
+  continuation_token)
+  Stores everything below a prefix, or the part of it in a range of keys (see
+  Periods), in one call: see Many objects.
 
 version is one that list_object_versions gave; without it, the current one.
 
@@ -81,6 +86,41 @@ uri, and need not exist. Neither end is included. Keys are compared byte by
 byte, so this works where the time is written from the year down with leading
 zeros. A range is listed without levels. Nothing is narrowed by the time an
 object was written.
+
+## Many objects
+
+For more than a few files call download_objects once, not download_object for
+each. No list is needed first: it goes through the range itself, and answers
+how many it stored, the first and the last key, and whether more remains.
+
+The files go into a folder made for the call, <work_dir>/bucket-mcp/batch-….
+They are named 000001-<end of the key>, in the order of the keys, so sorting
+the names sorts logs by time. Characters other than A-Z a-z 0-9 . _ - = @ +
+become _. The index, batch-….jsonl beside the folder, has one JSON line per
+object: file, key, size, updated, etag, generation (GCS) and sha256. To read a
+folder of gzip files: gzip -dc <folder>/*. Nothing is decompressed or joined.
+
+A call stops, with truncated true and the reason in stopped_by, at:
+- max_objects or max_bytes: the limits below
+- time: no object is begun after 40 seconds, and the call ends by 50
+- failures: 100 of its objects failed
+- error: something no object is to blame for, such as expired credentials;
+  error says what. Put it right, then go on
+Call again with the same arguments and continuation_token for the rest, which
+goes into another folder. Nothing is fetched twice, and nothing is left out.
+
+One object's failure does not stop the others. failed counts them, failures
+shows the first %[12]d with their keys, and the index has every one, as a line
+with code and message and no file. The next call does not try them again: use
+download_object for those that matter. An object larger than %[11]d bytes is a failure
+of this kind (too_large); so is one still arriving when the time was over
+(timed_out), which on a line slower than about 0.3 MiB a second can be all of
+them. On S3 only one refusal in a call is looked into for a missing KMS
+permission: if any failure names kms:Decrypt, take it as the cause of the other
+access_denied too.
+
+Empty objects whose key ends in / stand for folders; they are counted in
+folder_markers and not stored.
 
 ## Going on
 
@@ -101,6 +141,9 @@ next_offset, the data there is damaged.
 - max_entries: default %[3]d, at most %[4]d
 - max_bytes: default %[5]d, between %[6]d and %[7]d
 - download_object: objects up to %[8]d bytes
+- max_objects: default and at most %[9]d
+- download_objects: about %[10]d bytes in all in a call; an object
+  larger than %[11]d bytes is a failure
 
 ## What is refused
 
@@ -117,7 +160,8 @@ retryable is there only when it is true.
 
 | code | cause | what to do | retryable |
 |---|---|---|---|
-`, strings.Join(configured, ", "), store.MaxListBytes>>20, h.limits.ListDefault, h.limits.ListMax, h.limits.ReadDefaultBytes, textpage.MinBytes, h.limits.ReadMaxBytes, h.limits.DownloadMaxBytes)
+`, strings.Join(configured, ", "), store.MaxListBytes>>20, h.limits.ListDefault, h.limits.ListMax, h.limits.ReadDefaultBytes, textpage.MinBytes, h.limits.ReadMaxBytes, h.limits.DownloadMaxBytes,
+		h.limits.BatchMaxObjects, h.limits.BatchMaxBytes, min(batch.MaxObject, h.limits.DownloadMaxBytes), maxFailuresShown)
 	fmt.Fprintf(&b, "| %s | work_dir is missing or cannot be used | give the absolute path of an existing directory you can read back | no |\n",
 		strings.Join([]string{workdir.CodeRequired, workdir.CodeInvalid, workdir.CodeNotFound, workdir.CodeNotWritable, workdir.CodeDenied}, ", "))
 	for _, c := range toolerr.Codes {

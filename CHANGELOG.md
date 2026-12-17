@@ -4,6 +4,10 @@
 
 ### Added
 
+- `download_objects` stores the objects of a prefix, or of a range of keys, in one
+  call: 16 at a time, into a new folder with an index. It stops at 10,000
+  objects, 1 GiB (`batch_max_objects`, `batch_max_bytes`) or 40 seconds and says how
+  to go on. A day of logs no longer takes a call per file.
 - `list_objects` takes `key_after` and `key_before`, which narrow a list to a
   range of keys: a period, for logs whose names hold a time.
 

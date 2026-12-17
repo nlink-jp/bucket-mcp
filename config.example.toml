@@ -16,3 +16,5 @@ profile = "example-readonly"     # a profile in ~/.aws/config
 # list_default       = 1000
 # list_max           = 10000     # at most 50000
 # download_max_bytes = "1GiB"    # at most 5120GiB
+# batch_max_objects  = 10000     # for one call of download_objects; at most 50000
+# batch_max_bytes    = "1GiB"    # likewise; at most 5120GiB

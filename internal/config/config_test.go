@@ -24,7 +24,7 @@ func TestDefaults(t *testing.T) {
 	if cfg.AWS.Profile != "p" || cfg.AWS.Region != "" || cfg.GCP != nil {
 		t.Errorf("%+v", cfg)
 	}
-	if cfg.Limits != (Limits{64 << 10, 1 << 20, 1000, 10000, 1 << 30}) {
+	if cfg.Limits != (Limits{64 << 10, 1 << 20, 1000, 10000, 1 << 30, 10000, 1 << 30}) {
 		t.Errorf("limits %+v", cfg.Limits)
 	}
 }
@@ -43,12 +43,14 @@ func TestLimits(t *testing.T) {
 		body string
 		want Limits
 	}{
-		{"list_max = 500", Limits{64 << 10, 1 << 20, 500, 500, 1 << 30}},
-		{"list_max = 50000", Limits{64 << 10, 1 << 20, 1000, 50000, 1 << 30}},
-		{"list_default = 10000", Limits{64 << 10, 1 << 20, 10000, 10000, 1 << 30}},
-		{`read_max_bytes = "32KiB"`, Limits{32 << 10, 32 << 10, 1000, 10000, 1 << 30}},
-		{`download_max_bytes = "5120GiB"`, Limits{64 << 10, 1 << 20, 1000, 10000, 5 << 40}},
-		{`read_max_bytes = "2MiB"` + "\n" + `read_default_bytes = "16"`, Limits{16, 2 << 20, 1000, 10000, 1 << 30}},
+		{"list_max = 500", Limits{64 << 10, 1 << 20, 500, 500, 1 << 30, 10000, 1 << 30}},
+		{"list_max = 50000", Limits{64 << 10, 1 << 20, 1000, 50000, 1 << 30, 10000, 1 << 30}},
+		{"list_default = 10000", Limits{64 << 10, 1 << 20, 10000, 10000, 1 << 30, 10000, 1 << 30}},
+		{`read_max_bytes = "32KiB"`, Limits{32 << 10, 32 << 10, 1000, 10000, 1 << 30, 10000, 1 << 30}},
+		{`download_max_bytes = "5120GiB"`, Limits{64 << 10, 1 << 20, 1000, 10000, 5 << 40, 10000, 1 << 30}},
+		{"batch_max_objects = 50000\n" + `batch_max_bytes = "5120GiB"`, Limits{64 << 10, 1 << 20, 1000, 10000, 1 << 30, 50000, 5 << 40}},
+		{"batch_max_objects = 1\n" + `batch_max_bytes = "1"`, Limits{64 << 10, 1 << 20, 1000, 10000, 1 << 30, 1, 1}},
+		{`read_max_bytes = "2MiB"` + "\n" + `read_default_bytes = "16"`, Limits{16, 2 << 20, 1000, 10000, 1 << 30, 10000, 1 << 30}},
 	} {
 		cfg, err := load(t, "[gcp]\n[limits]\n"+c.body)
 		if err != nil || cfg.Limits != c.want {
@@ -57,6 +59,7 @@ func TestLimits(t *testing.T) {
 	}
 	for _, body := range []string{
 		`download_max_bytes = "0"`, `download_max_bytes = "5121GiB"`, `download_max_bytes = ""`,
+		"batch_max_objects = 0", "batch_max_objects = 50001", `batch_max_objects = "1"`, `batch_max_bytes = "0"`, `batch_max_bytes = "5121GiB"`, "batch_max_bytes = 1",
 		"list_max = 0", "list_max = 50001", "list_max = -1", "list_default = 0", "list_default = 10001",
 		"list_default = 600\nlist_max = 500",
 		`read_max_bytes = "2.1MiB"`, `read_max_bytes = "15"`, `read_default_bytes = "15"`, `read_default_bytes = "2MiB"`,

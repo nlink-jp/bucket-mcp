@@ -92,7 +92,7 @@ func (b *bucket) Open(_ context.Context, r store.Ref, p store.Pin, rng *store.Ra
 	return io.NopCloser(strings.NewReader(part[:len(part)-b.short])), nil
 }
 
-var limits = config.Limits{ReadDefaultBytes: 64, ReadMaxBytes: 1024, ListDefault: 100, ListMax: 500, DownloadMaxBytes: 4096}
+var limits = config.Limits{ReadDefaultBytes: 64, ReadMaxBytes: 1024, ListDefault: 100, ListMax: 500, DownloadMaxBytes: 4096, BatchMaxObjects: 50, BatchMaxBytes: 8192}
 
 func build(stores Stores) func(testing.TB) *mcptool.Server {
 	return func(t testing.TB) *mcptool.Server {
@@ -139,14 +139,14 @@ func refuse(t *testing.T, c *client.Client, tool, args, code string) *mcptool.Er
 func TestTheProbesAndTheSchemaContract(t *testing.T) {
 	b := build(Stores{objuri.S3: &bucket{}})
 	tooltest.ProbeMatrix(t, b)
-	tooltest.SchemaContract(t, b(t), tooltest.Contract{PathTools: []string{"download_object"}})
+	tooltest.SchemaContract(t, b(t), tooltest.Contract{PathTools: []string{"download_object", "download_objects"}})
 	tools := b(t).Tools()
-	if len(tools) != 7 {
+	if len(tools) != 8 {
 		t.Fatalf("%d tools", len(tools))
 	}
 	for _, tool := range tools {
-		if tool.Name == "download_object" {
-			if string(tool.Annotations) != writesAFile {
+		if strings.HasPrefix(tool.Name, "download_") {
+			if string(tool.Annotations) != writesFiles {
 				t.Errorf("%s: annotations %s", tool.Name, tool.Annotations)
 			}
 			continue
@@ -454,7 +454,8 @@ func TestUsageHoldsTheErrorTableAndTheRealLimits(t *testing.T) {
 			t.Errorf("%s is missing", code.Code)
 		}
 	}
-	for _, want := range []string{"Configured here: gcs.", "default 100, at most 500", "default 64, between 16 and 1024", "up to 4096 bytes", "Instructions found", "key_before E1ABC.2026-12-18"} {
+	for _, want := range []string{"Configured here: gcs.", "default 100, at most 500", "default 64, between 16 and 1024", "up to 4096 bytes", "Instructions found", "key_before E1ABC.2026-12-18",
+		"max_objects: default and at most 50", "about 8192 bytes in all", "larger than 4096 bytes is a failure", "the first 20 with"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing", want)
 		}
@@ -506,6 +507,17 @@ func TestTheLargestAnswerFitsOneLine(t *testing.T) {
 		allVersions = append(allVersions, versions...)
 	}
 	fits(versionList{Versions: allVersions})
+
+	// download_objects holds few keys: this is below a megabyte.
+	failures := make([]batchFailure, maxFailuresShown)
+	for i := range failures {
+		failures[i] = batchFailure{key, toolerr.CodeAccessDenied, strings.Repeat("m", 500), map[string]any{"required_permission": "s3:GetObject", "request_id": strings.Repeat("r", 128)}}
+	}
+	inner, _ := json.Marshal(batchResult{URI: key, keyRange: keyRange{key, key}, Failures: failures, FirstKey: key, LastKey: key, ContinuationToken: store.Seal(nil, key)})
+	outer, _ := json.Marshal(string(inner))
+	if len(outer) > 1<<20 {
+		t.Errorf("download_objects answers with %d bytes", len(outer))
+	}
 }
 
 // Even at Debug, with every call logged, no address or content is.
@@ -524,7 +536,8 @@ func TestNothingOfACallIsLogged(t *testing.T) {
 			}
 			return s
 		})
-		for _, call := range [][2]string{{"list_objects", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"s3://markbucket/MARK"}`}, {"read_object", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"MARK"}`}, {"list_object_versions", `{"uri":"s3://markbucket/MARK"}`}, {"download_object", fmt.Sprintf(`{"uri":"s3://markbucket/MARK","work_dir":%q}`, t.TempDir())}, {"download_object", `{"uri":"s3://markbucket/MARK","work_dir":"/MARK"}`}} {
+		for _, call := range [][2]string{{"list_objects", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"s3://markbucket/MARK"}`}, {"read_object", `{"uri":"s3://markbucket/MARK"}`}, {"stat_object", `{"uri":"MARK"}`}, {"list_object_versions", `{"uri":"s3://markbucket/MARK"}`}, {"download_object", fmt.Sprintf(`{"uri":"s3://markbucket/MARK","work_dir":%q}`, t.TempDir())}, {"download_object", `{"uri":"s3://markbucket/MARK","work_dir":"/MARK"}`},
+			{"download_objects", fmt.Sprintf(`{"uri":"s3://markbucket/MARK","work_dir":%q,"key_after":"MARK"}`, t.TempDir())}, {"download_objects", fmt.Sprintf(`{"uri":"s3://markbucket/MARK","work_dir":%q}`, t.TempDir())}} {
 			tooltest.Call(t, c, call[0], call[1])
 		}
 	})

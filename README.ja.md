@@ -16,6 +16,7 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 | `stat_object` | 1 オブジェクトのメタデータ |
 | `read_object` | オブジェクトの UTF-8 テキスト。1 ページずつ |
 | `download_object` | 1 オブジェクトを、そのまま `<work_dir>/bucket-mcp/` に保存する |
+| `download_objects` | 多数のオブジェクトを 1 回の呼び出しで、そこに作る新しいフォルダへ保存する（[使い方](#多数のオブジェクトをまとめて取る)） |
 | `get_usage` | 使い方の全体とエラーの表 |
 
 オブジェクトは `s3://bucket/key` と `gs://bucket/key` で指す。キーはエスケープせず、
@@ -27,6 +28,32 @@ S3 の Glacier Flexible Retrieval と Deep Archive のオブジェクトは、�
 
 書き込み・削除・署名付き URL を作るツールは無い。読んでよいバケットの一覧も持たない。
 何を読めるかは、設定した主体の権限で決まる。
+
+## 多数のオブジェクトをまとめて取る
+
+エージェントにとっては、ダウンロードそのものより、呼び出し 1 回にかかる時間の方がはるかに長い。
+ローカルのモデルと自動承認の組で測ると 1 回に約 30 秒で、S3 の分はそのうち 0.2 秒だった。
+だから、期間を決めてログを取るときは、ファイルごとに呼ばず 1 回で取る。
+
+```json
+{
+  "uri": "s3://example-logs/E1ABC.",
+  "key_after": "E1ABC.2026-12-16",
+  "key_before": "E1ABC.2026-12-18",
+  "work_dir": "/path/to/your/session"
+}
+```
+
+これで CloudFront のログが 2 日分取れる。両端はキーか、キーの途中までの文字列で、どちらもそれ自身を
+含まない。比べるのは名前だけなので、キーに年から順に時刻が書かれているものに使える。
+
+- 保存先は `bucket-mcp/batch-<時刻>-<乱数>/` で、ファイル名はキーの順に `000001-<キーの末尾>`。
+  名前はサーバが決める。キーの名前はバケットに書き込む人が選べるもので、`CLAUDE.md` という名前の
+  ファイルを指示として読むエージェントがあるためである
+- 隣の `batch-….jsonl` に、1 件 1 行で、ファイル・キー・大きさ・時刻・SHA-256 か、失敗の理由がある
+- 1 回に取るのは 10,000 件・1 GiB（`batch_max_objects`・`batch_max_bytes`）・約 40 秒までで、
+  残りがあれば続きの取り方を返す
+- 1 件の失敗では、ほかは止まらない。64 MiB を超えるものは失敗として挙がるので、`download_object` で取る
 
 ## インストール
 
@@ -242,7 +269,8 @@ nagent は、コマンドが資格情報のファイルを読む前に、もと�
 読むだけのものも、許可済みのものも含めて、MCP のツールを呼ぶたびに尋ねる。単発実行では答える人が
 いないので断る。単発実行には `--allow 'mcp__bucket-mcp__*'` を渡し、config で read-only を
 オンにしているなら `--writable` も渡す。ツールの呼び出しは 60 秒で打ち切られるので、大きなものを
-download するときは `[mcp].call_timeout_sec` を延ばす。
+`download_object` で取るときは `[mcp].call_timeout_sec` を延ばす。60 より小さくはしない。
+`download_objects` は 50 秒かかることがあり、超えると nagent はサーバを止める。
 
 ### 別のアカウントの登録を足す
 
@@ -285,23 +313,25 @@ claude mcp add -s user bucket-mcp-other -- /opt/homebrew/bin/bucket-mcp serve --
 - `~/.aws/` の全体。`credential_process` は `config` だけでなく `credentials` に書いても動く
 - `~/.config/gcloud/application_default_credentials.json`
 
-## `download_object` を確認なしで許すか
+## ダウンロードを確認なしで許すか
 
-ほかのツールは読むだけである。`download_object` は、次の範囲で書き込む。
+ほかのツールは読むだけである。`download_object` と `download_objects` は、次の範囲で書き込む。
 
-- 書くのは `<work_dir>/bucket-mcp/` の直下だけ。そこにあるリンクはたどらず、このサーバの
+- 書くのは `<work_dir>/bucket-mcp/` の下だけ（`download_objects` は、呼び出しごとに作るフォルダの中）。
+  そこにあるリンクはたどらず、このサーバの
   config のディレクトリや、資格情報や設定の置き場には書かない
-- 既存のファイルは、`overwrite` を渡したときだけ置き換える
+- 既存のファイルを置き換えるのは、`download_object` に `overwrite` を渡したときだけ
 - ファイルが目的の名前で現れるのは、最後まで届き、大きさが合ったときに限る。提供元がオブジェクト
   全体のチェックサムを返すときは、それも合ったときに限る（S3 は、分割で上げたものには返さないことがある）
-- 1 回に `download_max_bytes` まで（変えなければ 1 GiB）
+- `download_object` は 1 回に `download_max_bytes` まで、`download_objects` は 1 回に `batch_max_bytes` まで
+  （どちらも、変えなければ 1 GiB）。呼び出しの回数には上限が無い
 
 中身は判断しない。他人が書いたオブジェクトも、そのまま手元のディスクに届き、エージェントが
 読むことがある。また、どのツールでも、他人のバケットを読むと、こちらの主体とアドレスが相手の
 ログに残る。
 
-download の途中でサーバが強制終了されると、`.bucket-mcp-*.part` か空のファイルが残ることがある。
-後から自動では消さない。
+download の途中でサーバが強制終了されると、`.bucket-mcp-*.part` か空のファイルや、`.jsonl` の無い
+`batch-…` のフォルダが残ることがある。後から自動では消さない。
 
 ## 確かめた環境
 

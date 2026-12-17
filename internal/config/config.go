@@ -28,10 +28,13 @@ const (
 	DefaultListDefault      = 1000
 	DefaultListMax          = 10000
 	DefaultDownloadMaxBytes = 1 << 30
+	DefaultBatchMaxObjects  = 10000
+	DefaultBatchMaxBytes    = 1 << 30
 
 	ceilingReadMaxBytes = 2 << 20
 	ceilingListMax      = 50000
-	ceilingDownload     = 5 << 40
+	ceilingDownload     = 5 << 40 // and for a batch
+	ceilingBatchObjects = 50000
 )
 
 // AWS is the [aws] section.
@@ -54,6 +57,9 @@ type Limits struct {
 	ListDefault      int
 	ListMax          int
 	DownloadMaxBytes int64
+	// For one call of download_objects.
+	BatchMaxObjects int
+	BatchMaxBytes   int64
 }
 
 // Config is the resolved configuration. AWS or GCP is nil when its section is
@@ -80,6 +86,8 @@ type file struct {
 		ListDefault      *int    `toml:"list_default"`
 		ListMax          *int    `toml:"list_max"`
 		DownloadMaxBytes *string `toml:"download_max_bytes"`
+		BatchMaxObjects  *int    `toml:"batch_max_objects"`
+		BatchMaxBytes    *string `toml:"batch_max_bytes"`
 	} `toml:"limits"`
 }
 
@@ -234,6 +242,15 @@ func resolve(f *file) (*Config, error) {
 	l.ListDefault, l.ListMax = int(def), int(max)
 	if _, l.DownloadMaxBytes, err = pair("", "download_max_bytes", nil, f.Limits.DownloadMaxBytes, ParseSize,
 		DefaultDownloadMaxBytes, DefaultDownloadMaxBytes, 1, ceilingDownload); err != nil {
+		return nil, err
+	}
+	_, max, err = pair("", "batch_max_objects", nil, f.Limits.BatchMaxObjects, count, DefaultBatchMaxObjects, DefaultBatchMaxObjects, 1, ceilingBatchObjects)
+	if err != nil {
+		return nil, err
+	}
+	l.BatchMaxObjects = int(max)
+	if _, l.BatchMaxBytes, err = pair("", "batch_max_bytes", nil, f.Limits.BatchMaxBytes, ParseSize,
+		DefaultBatchMaxBytes, DefaultBatchMaxBytes, 1, ceilingDownload); err != nil {
 		return nil, err
 	}
 	return cfg, nil
