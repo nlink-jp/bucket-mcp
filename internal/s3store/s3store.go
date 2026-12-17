@@ -248,8 +248,11 @@ func (s *Store) List(ctx context.Context, q store.ListQuery) (store.Page, error)
 	if q.Delimiter != "" {
 		in.Delimiter = &q.Delimiter
 	}
+	// With both, S3 goes by the token (measured), but does not document it.
 	if q.Token != "" {
 		in.ContinuationToken = &q.Token
+	} else if q.After != "" {
+		in.StartAfter = &q.After
 	}
 	var out *s3.ListObjectsV2Output
 	rctx, done, whole := s.whole(ctx, nil)
@@ -289,9 +292,10 @@ func (s *Store) List(ctx context.Context, q store.ListQuery) (store.Page, error)
 		}
 		page.Entries = append(page.Entries, store.Entry{
 			Key: key, Size: *o.Size, Updated: store.Time(aws.ToTime(o.LastModified)), ETag: etag(o.ETag), StorageClass: string(o.StorageClass),
+			Pin: store.Pin{ETag: aws.ToString(o.ETag)}, // If-Match wants the quotes
 		})
 	}
-	return page, nil
+	return q.Within(page)
 }
 
 // decode undoes EncodingType=url, where a space is "+". A key that cannot be

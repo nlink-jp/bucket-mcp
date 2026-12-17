@@ -45,6 +45,9 @@ type versionItem struct {
 }
 
 func (s *Store) ListVersions(ctx context.Context, q store.ListQuery) (store.Page, error) {
+	if q.Ranged() {
+		return store.Page{}, store.NoRange()
+	}
 	in := &s3.ListObjectVersionsInput{Bucket: &q.Bucket, MaxKeys: aws.Int32(int32(q.Max)), EncodingType: types.EncodingTypeUrl}
 	if q.Prefix != "" {
 		in.Prefix = &q.Prefix

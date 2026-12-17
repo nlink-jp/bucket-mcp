@@ -59,8 +59,10 @@ func Register(s *mcptool.Server, stores Stores, limits config.Limits, own []stri
 	page := fmt.Sprintf(`"max_entries":{"type":"integer","minimum":1,"maximum":%d,"description":"The most entries to return. Default %d."},`+
 		`"continuation_token":{"type":"string","description":"From the previous answer, to go on with the same list. The other arguments must be the same, except max_entries."}`,
 		limits.ListMax, limits.ListDefault)
-	prefix := `"uri":{"type":"string","description":"s3://bucket/prefix or gs://bucket/prefix. The prefix may be empty; end it with / to look inside a level. Do not percent-encode it."},` +
-		`"delimiter":{"type":"string","description":"What separates levels. Default /. An empty string lists without levels."},`
+	prefix := `"uri":{"type":"string","description":"s3://bucket/prefix or gs://bucket/prefix. The prefix may be empty, and may end inside a name; end it with / to look inside a level. Do not percent-encode it."},`
+	levels := `"delimiter":{"type":"string","description":"What separates levels. Default /. An empty string lists without levels."},`
+	keyRange := `"key_after":{"type":"string","description":"Only keys that sort after this one, byte by byte. A whole key starting with the prefix in uri, or the beginning of one; it need not exist. Itself not included."},` +
+		`"key_before":{"type":"string","description":"Only keys that sort before this one, likewise. Itself not included."},`
 	object := `"uri":{"type":"string","description":"s3://bucket/key or gs://bucket/key. The key is taken as it is: do not percent-encode it."},` +
 		`"version":{"type":"string","description":"A version from list_object_versions (on GCS, the generation). Default: the current one."}`
 	schema := func(required, properties string) json.RawMessage {
@@ -74,13 +76,14 @@ func Register(s *mcptool.Server, stores Stores, limits config.Limits, own []stri
 		}, h.listBuckets),
 		mcptool.Add(s, mcptool.Tool{
 			Name: "list_objects", Annotations: json.RawMessage(readOnly),
-			Description: "List the objects under a prefix, one level at a time like a directory: deeper levels come back as prefixes. Pass delimiter \"\" for everything below the prefix.",
-			InputSchema: schema(`"uri"`, prefix+page),
+			Description: "List the objects under a prefix, one level at a time like a directory: deeper levels come back as prefixes. Pass delimiter \"\" for everything below the prefix. " +
+				"Narrow it rather than page from the beginning: a prefix may end inside a name (s3://logs/E1ABC.2026-12-17 is one day), and key_after and key_before take a range, which is always listed without levels.",
+			InputSchema: schema(`"uri"`, prefix+levels+keyRange+page),
 		}, h.listObjects),
 		mcptool.Add(s, mcptool.Tool{
 			Name: "list_object_versions", Annotations: json.RawMessage(readOnly),
 			Description: "List every version of the objects under a prefix, deleted ones included. Use it to find an older version for the version argument of the other tools.",
-			InputSchema: schema(`"uri"`, prefix+page),
+			InputSchema: schema(`"uri"`, prefix+levels+page),
 		}, h.listVersions),
 		mcptool.Add(s, mcptool.Tool{
 			Name: "stat_object", Annotations: json.RawMessage(readOnly),
@@ -196,11 +199,23 @@ func size(v any) int {
 	return len(b)
 }
 
-type listObjectsArgs struct {
+type listVersionsArgs struct {
 	URI               string  `json:"uri"`
 	Delimiter         *string `json:"delimiter"`
 	MaxEntries        *int    `json:"max_entries"`
 	ContinuationToken string  `json:"continuation_token"`
+}
+
+// keyRange is what narrows a list by its keys, as a call gives it and as the
+// answer repeats it.
+type keyRange struct {
+	KeyAfter  string `json:"key_after,omitempty"`
+	KeyBefore string `json:"key_before,omitempty"`
+}
+
+type listObjectsArgs struct {
+	listVersionsArgs
+	keyRange
 }
 
 type objectList struct {
@@ -208,8 +223,9 @@ type objectList struct {
 	Bucket    string          `json:"bucket"`
 	Prefix    string          `json:"prefix,omitempty"`
 	Delimiter string          `json:"delimiter,omitempty"`
-	Prefixes  []string        `json:"prefixes"`
-	Objects   []store.Entry   `json:"objects"`
+	keyRange
+	Prefixes []string      `json:"prefixes"`
+	Objects  []store.Entry `json:"objects"`
 	paging
 }
 
@@ -218,6 +234,7 @@ const maxDelimiter = 16
 // listing is a list call whose arguments are in order.
 type listing struct {
 	objuri.URI
+	keyRange
 	delimiter string
 	max       int
 	query     []byte
@@ -229,9 +246,19 @@ func (h *handlers) listing(tool string, a listObjectsArgs) (l listing, err error
 	if l.URI, err = objuri.Parse(a.URI); err != nil {
 		return l, err
 	}
-	l.delimiter = "/"
+	if err = objuri.CheckRange(l.Key, a.KeyAfter, a.KeyBefore); err != nil {
+		return l, err
+	}
+	l.keyRange = a.keyRange
+	ranged := l.keyRange != keyRange{}
+	if !ranged {
+		l.delimiter = "/"
+	}
 	if a.Delimiter != nil {
 		l.delimiter = *a.Delimiter
+	}
+	if ranged && l.delimiter != "" {
+		return l, invalid("delimiter", "key_after and key_before list without levels; leave delimiter out")
 	}
 	if len(l.delimiter) > maxDelimiter || !utf8.ValidString(l.delimiter) {
 		return l, invalid("delimiter", "delimiter must be at most %d bytes", maxDelimiter)
@@ -239,7 +266,7 @@ func (h *handlers) listing(tool string, a listObjectsArgs) (l listing, err error
 	if l.max, err = h.maxEntries(a.MaxEntries); err != nil {
 		return l, err
 	}
-	l.query = store.Fingerprint(tool, string(l.Provider), l.Bucket, l.Key, l.delimiter)
+	l.query = store.Fingerprint(tool, string(l.Provider), l.Bucket, l.Key, l.delimiter, l.KeyAfter, l.KeyBefore)
 	if l.token, err = store.Unseal(l.query, a.ContinuationToken); err != nil {
 		return l, err
 	}
@@ -252,7 +279,7 @@ func (h *handlers) listing(tool string, a listObjectsArgs) (l listing, err error
 func (h *handlers) collect(ctx context.Context, l listing, fetch func(q store.ListQuery) (int, int, string, error)) (paging, error) {
 	returned := 0
 	next, err := store.Collect(ctx, store.NewBudget(l.max, h.limits.ListMax), l.token, func(_ context.Context, token string, max int) (int, int, string, error) {
-		n, bytes, next, err := fetch(store.ListQuery{Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, Token: token, Max: max})
+		n, bytes, next, err := fetch(store.ListQuery{Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, Token: token, Max: max, After: l.KeyAfter, Before: l.KeyBefore})
 		returned += n
 		return n, bytes, next, err
 	})
@@ -267,7 +294,7 @@ func (h *handlers) listObjects(ctx context.Context, a listObjectsArgs) (any, err
 	if err != nil {
 		return nil, err
 	}
-	out := objectList{Provider: l.Provider, Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, Prefixes: []string{}, Objects: []store.Entry{}}
+	out := objectList{Provider: l.Provider, Bucket: l.Bucket, Prefix: l.Key, Delimiter: l.delimiter, keyRange: l.keyRange, Prefixes: []string{}, Objects: []store.Entry{}}
 	out.paging, err = h.collect(ctx, l, func(q store.ListQuery) (int, int, string, error) {
 		page, err := l.store.List(ctx, q)
 		if err != nil {
@@ -293,8 +320,8 @@ type versionList struct {
 	paging
 }
 
-func (h *handlers) listVersions(ctx context.Context, a listObjectsArgs) (any, error) {
-	l, err := h.listing("list_object_versions", a)
+func (h *handlers) listVersions(ctx context.Context, a listVersionsArgs) (any, error) {
+	l, err := h.listing("list_object_versions", listObjectsArgs{listVersionsArgs: a})
 	if err != nil {
 		return nil, err
 	}

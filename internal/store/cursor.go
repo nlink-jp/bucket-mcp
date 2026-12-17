@@ -62,7 +62,7 @@ func Unseal(query []byte, token string) (string, error) {
 		return "", badCursor("continuation_token is not one this server gave")
 	}
 	if string(c.Q) != string(query) {
-		return "", badCursor("continuation_token belongs to another call; repeat that call's tool, uri or provider, and delimiter, or leave the token out to start again")
+		return "", badCursor("continuation_token belongs to another call; repeat that call's arguments, or leave the token out to start again")
 	}
 	return c.T, nil
 }

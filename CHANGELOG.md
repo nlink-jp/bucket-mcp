@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `list_objects` takes `key_after` and `key_before`, which narrow a list to a
+  range of keys: a period, for logs whose names hold a time.
+
+### Changed
+
+- The description of `list_objects` says that a prefix may end inside a name.
+
 ## [0.2.1] - 2026-12-17
 
 ### Added

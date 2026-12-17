@@ -71,3 +71,21 @@ func TestParseObjectNeedsAKey(t *testing.T) {
 		t.Errorf("a key ending in / is an object too: %+v, %v", u, err)
 	}
 }
+
+func TestCheckRange(t *testing.T) {
+	for _, c := range []struct{ prefix, after, before, argument string }{
+		{"", "", "", ""}, {"p/E1.", "p/E1.2026-12-16", "p/E1.2026-12-18", ""}, {"p/", "p/", "", ""}, {"p/", "", "p/é", ""},
+		{"", "a%2Fb?#", "", ""}, {"s3://x/", "s3://x/a", "", ""}, {"", strings.Repeat("k", 1024), "", ""},
+		{"p/E1.", "2026-12-16", "", "key_after"}, {"p/E1.", "", "2026-12-18", "key_before"},
+		{"p/", "s3://b/p/a", "", "key_after"}, {"", "s3://b/a", "", "key_after"}, {"", "", "gs://b/a", "key_before"},
+		{"p/", "p/b", "p/a", "key_before"}, {"p/", "p/a", "p/a", "key_before"}, {"", "é", "z", "key_before"},
+		{"", "a\x00", "", "key_after"}, {"", "", "a\nb", "key_before"}, {"", "a\rb", "", "key_after"},
+		{"", "a\xff", "", "key_after"}, {"", strings.Repeat("k", 1025), "", "key_after"},
+	} {
+		err := CheckRange(c.prefix, c.after, c.before)
+		var te *mcptool.Error
+		if c.argument == "" && err != nil || c.argument != "" && (!errors.As(err, &te) || te.Code != toolerr.CodeInvalidArguments || te.Details["argument"] != c.argument) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}

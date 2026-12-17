@@ -11,7 +11,7 @@ Amazon S3 と Google Cloud Storage を読み取る MCP サーバ。エージェ�
 | ツール | 内容 |
 |---|---|
 | `list_buckets` | 設定した AWS アカウントか Google Cloud プロジェクトのバケット |
-| `list_objects` | 接頭辞の下のオブジェクト。1 階層ずつか、すべて |
+| `list_objects` | 接頭辞の下のオブジェクト。1 階層ずつか、すべてか、キーの範囲に入るものだけ |
 | `list_object_versions` | 接頭辞の下のすべての版。削除されたものも含む |
 | `stat_object` | 1 オブジェクトのメタデータ |
 | `read_object` | オブジェクトの UTF-8 テキスト。1 ページずつ |

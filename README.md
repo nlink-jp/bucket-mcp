@@ -12,7 +12,7 @@ process that opens them.
 | Tool | What it does |
 |---|---|
 | `list_buckets` | Buckets of the configured AWS account or Google Cloud project |
-| `list_objects` | Objects under a prefix, one level at a time or all |
+| `list_objects` | Objects under a prefix, one level at a time or all, or only those in a range of keys |
 | `list_object_versions` | Every version under a prefix, deleted ones included |
 | `stat_object` | One object's metadata |
 | `read_object` | An object's UTF-8 text, a page at a time |

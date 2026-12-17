@@ -72,7 +72,13 @@ func inRegion(status int, region string) answer {
 func newFake(t *testing.T, script ...answer) (*Store, *fake) {
 	t.Helper()
 	f := &fake{script: script, region: inRegion(403, "ap-northeast-1")}
-	srv := httptest.NewServer(f)
+	return connect(t, f), f
+}
+
+// connect makes a Store whose S3 is h.
+func connect(t *testing.T, h http.Handler) *Store {
+	t.Helper()
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	s := New("", "")
 	s.load = func(context.Context) (aws.Config, error) {
@@ -86,7 +92,7 @@ func newFake(t *testing.T, script ...answer) (*Store, *fake) {
 			},
 		}, nil
 	}
-	return s, f
+	return s
 }
 
 func xmlError(status int, code string) answer {
@@ -690,7 +696,7 @@ func TestARefusalThatStalls(t *testing.T) {
 func TestAKeyThatIsNotUTF8FailsThePage(t *testing.T) {
 	s, _ := newFake(t, answer{status: 200, body: `<ListBucketResult><Name>bkt</Name><Contents><Key>a%FFb</Key><Size>1</Size></Contents></ListBucketResult>`})
 	if p, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Max: 1}); code(err) != toolerr.CodeUpstreamError {
-		t.Errorf("%q, %v", p.Entries, err)
+		t.Errorf("%+v, %v", p.Entries, err)
 	}
 }
 

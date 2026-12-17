@@ -74,17 +74,54 @@ func Parse(s string) (URI, error) {
 			}
 		}
 	}
-	switch {
-	case len(u.Key) > maxKeyBytes:
-		return URI{}, bad("the key in uri is longer than 1024 bytes")
-	case !utf8.ValidString(u.Key):
-		return URI{}, bad("the key in uri is not valid UTF-8")
-	case strings.ContainsAny(u.Key, "\x00\r\n"):
-		return URI{}, bad("the key in uri contains NUL, CR or LF")
-	case u.Provider == GCS && (u.Key == "." || u.Key == ".."):
+	if why := unusable(u.Key); why != "" {
+		return URI{}, bad("the key in uri " + why)
+	}
+	if u.Provider == GCS && (u.Key == "." || u.Key == "..") {
 		return URI{}, bad("GCS objects cannot be named . or ..")
 	}
 	return u, nil
+}
+
+// unusable says what is wrong with a key, "" when nothing is.
+func unusable(key string) string {
+	switch {
+	case len(key) > maxKeyBytes:
+		return "is longer than 1024 bytes"
+	case !utf8.ValidString(key):
+		return "is not valid UTF-8"
+	case strings.ContainsAny(key, "\x00\r\n"):
+		return "contains NUL, CR or LF"
+	}
+	return ""
+}
+
+// CheckRange checks the two ends of a key range under prefix; "" is no end. An
+// end has to be a whole key: one that only continues the prefix would sort
+// before or after everything under it, and the range would silently be nothing
+// or everything.
+func CheckRange(prefix, after, before string) error {
+	for _, end := range []struct{ argument, key string }{{"key_after", after}, {"key_before", before}} {
+		if end.key == "" {
+			continue
+		}
+		refuse := func(why string) error {
+			return mcptool.NewError(toolerr.CodeInvalidArguments, end.argument+" "+why).With("argument", end.argument)
+		}
+		if why := unusable(end.key); why != "" {
+			return refuse(why)
+		}
+		if prefix == "" && (strings.HasPrefix(end.key, "s3://") || strings.HasPrefix(end.key, "gs://")) {
+			return refuse("is an address; give the whole key without s3://<bucket>/ or gs://<bucket>/")
+		}
+		if !strings.HasPrefix(end.key, prefix) {
+			return refuse("does not start with the prefix in uri; give the whole key, prefix included, without s3://<bucket>/ or gs://<bucket>/")
+		}
+	}
+	if after != "" && before != "" && after >= before {
+		return mcptool.NewError(toolerr.CodeInvalidArguments, "key_before must sort after key_after, byte by byte").With("argument", "key_before")
+	}
+	return nil
 }
 
 // ParseObject is Parse for the tools that take one object: the key is needed.

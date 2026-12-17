@@ -147,12 +147,14 @@ func (s *Store) objects(ctx context.Context, lq store.ListQuery, versions bool) 
 	fields := "name,size,updated,etag,generation,storageClass"
 	if versions {
 		fields += ",timeDeleted"
+	} else {
+		fields += ",crc32c,kmsKeyName" // for Entry's Pin
 	}
 	q := url.Values{"maxResults": {strconv.Itoa(lq.Max)}, "fields": {"kind,nextPageToken,prefixes,items(" + fields + ")"}}
 	if versions {
 		q.Set("versions", "true")
 	}
-	for k, v := range map[string]string{"prefix": lq.Prefix, "delimiter": lq.Delimiter, "pageToken": lq.Token} {
+	for k, v := range map[string]string{"prefix": lq.Prefix, "delimiter": lq.Delimiter, "pageToken": lq.Token, "startOffset": lq.After, "endOffset": lq.Before} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -168,6 +170,9 @@ func (s *Store) objects(ctx context.Context, lq store.ListQuery, versions bool) 
 }
 
 func (s *Store) ListVersions(ctx context.Context, lq store.ListQuery) (store.Page, error) {
+	if lq.Ranged() {
+		return store.Page{}, store.NoRange()
+	}
 	out, err := s.objects(ctx, lq, true)
 	if err != nil {
 		return store.Page{}, err
@@ -199,9 +204,10 @@ func (s *Store) List(ctx context.Context, lq store.ListQuery) (store.Page, error
 		}
 		page.Entries = append(page.Entries, store.Entry{
 			Key: o.Name, Size: size, Updated: store.Time(o.Updated), ETag: o.ETag, Generation: o.Generation, StorageClass: o.StorageClass,
+			Pin: store.Pin{Version: o.Generation, KMS: o.KMSKeyName != ""}, CRC32C: o.CRC32C,
 		})
 	}
-	return page, nil
+	return lq.Within(page) // startOffset includes the key itself
 }
 
 func objectPath(r store.Ref) string {

@@ -41,7 +41,11 @@ func (b *bucket) ListBuckets(_ context.Context, token string, max int) (store.Bu
 }
 
 func (b *bucket) List(_ context.Context, q store.ListQuery) (store.Page, error) {
-	b.calls = append(b.calls, fmt.Sprintf("list %s %q %q %q %d", q.Bucket, q.Prefix, q.Delimiter, q.Token, q.Max))
+	call := fmt.Sprintf("list %s %q %q %q %d", q.Bucket, q.Prefix, q.Delimiter, q.Token, q.Max)
+	if q.Ranged() {
+		call += fmt.Sprintf(" %q-%q", q.After, q.Before)
+	}
+	b.calls = append(b.calls, call)
 	if b.err != nil {
 		return store.Page{}, b.err
 	}
@@ -198,6 +202,45 @@ func TestListObjectsGoesOn(t *testing.T) {
 	b.keys = nil
 	if got := text(t, tooltest.Call(t, c, "list_objects", `{"uri":"s3://bkt/none/"}`)); !strings.Contains(got, `"objects":[]`) || !strings.Contains(got, `"returned":0,"truncated":false`) {
 		t.Error(got)
+	}
+}
+
+func TestListObjectsTakesAKeyRange(t *testing.T) {
+	b := &bucket{keys: []string{"p/a", "p/b", "p/c"}}
+	c := tooltest.Open(t, build(Stores{objuri.S3: b}))
+	first := succeed[objectList](t, c, "list_objects", `{"uri":"s3://bkt/p/","key_after":"p/1","key_before":"p/x","max_entries":1}`)
+	if b.calls[0] != `list bkt "p/" "" "" 1 "p/1"-"p/x"` || first.KeyAfter != "p/1" || first.KeyBefore != "p/x" || first.Delimiter != "" || !first.Truncated {
+		t.Errorf("%v, %+v", b.calls, first)
+	}
+	next := func(ends string) string {
+		return fmt.Sprintf(`{"uri":"s3://bkt/p/",%s"continuation_token":%q}`, ends, first.ContinuationToken)
+	}
+	rest := succeed[objectList](t, c, "list_objects", next(`"delimiter":"","key_after":"p/1","key_before":"p/x",`))
+	if rest.Returned != 2 {
+		t.Errorf("%+v", rest)
+	}
+	// An empty end is none, and none changes nothing.
+	b.calls = nil
+	if got := text(t, tooltest.Call(t, c, "list_objects", `{"uri":"s3://bkt/p/","key_after":"","key_before":""}`)); strings.Contains(got, "key_") || b.calls[0] != `list bkt "p/" "/" "" 100` {
+		t.Errorf("%v, %s", b.calls, got)
+	}
+
+	b.calls = nil
+	for _, k := range []struct{ tool, args, argument string }{
+		{"list_objects", next(`"key_after":"p/2","key_before":"p/x",`), "continuation_token"},
+		{"list_objects", next(`"key_after":"p/1",`), "continuation_token"},
+		{"list_objects", next(`"delimiter":"",`), "continuation_token"},
+		{"list_objects", `{"uri":"s3://bkt/p/","key_after":"a"}`, "key_after"},
+		{"list_objects", `{"uri":"s3://bkt/p/","key_after":"p/b","key_before":"p/a"}`, "key_before"},
+		{"list_objects", `{"uri":"s3://bkt/p/","key_after":"p/b","delimiter":"/"}`, "delimiter"},
+		{"list_object_versions", `{"uri":"s3://bkt/p/","key_after":"p/b"}`, "key_after"},
+	} {
+		if e := refuse(t, c, k.tool, k.args, toolerr.CodeInvalidArguments); e.Details["argument"] != k.argument && !strings.Contains(e.Message, k.argument) {
+			t.Errorf("%s: %+v", k.args, e)
+		}
+	}
+	if len(b.calls) != 0 {
+		t.Errorf("sent: %v", b.calls)
 	}
 }
 
@@ -411,7 +454,7 @@ func TestUsageHoldsTheErrorTableAndTheRealLimits(t *testing.T) {
 			t.Errorf("%s is missing", code.Code)
 		}
 	}
-	for _, want := range []string{"Configured here: gcs.", "default 100, at most 500", "default 64, between 16 and 1024", "up to 4096 bytes", "Instructions found"} {
+	for _, want := range []string{"Configured here: gcs.", "default 100, at most 500", "default 64, between 16 and 1024", "up to 4096 bytes", "Instructions found", "key_before E1ABC.2026-12-18"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is missing", want)
 		}

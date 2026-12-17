@@ -16,8 +16,8 @@ type Store interface {
 	ListVersions(ctx context.Context, q ListQuery) (Page, error)
 	Stat(ctx context.Context, r Ref) (Object, error)
 	// Open returns the stored bytes of the version p pins, never
-	// decompressed: the range rng, or the whole object when rng is nil. It is
-	// called after Stat.
+	// decompressed: the range rng, or the whole object when rng is nil. p comes
+	// from Stat or from an entry of List.
 	Open(ctx context.Context, r Ref, p Pin, rng *Range) (io.ReadCloser, error)
 }
 
@@ -42,6 +42,11 @@ type ListQuery struct {
 	Bucket, Prefix, Delimiter string
 	Token                     string // upstream's own
 	Max                       int    // at most PageSize
+
+	// After and Before narrow List to the keys between them, neither included,
+	// by bytes; "" is no end. Only without a Delimiter. ListVersions takes
+	// neither.
+	After, Before string
 }
 
 // Entry is one object of a list.
@@ -52,6 +57,12 @@ type Entry struct {
 	ETag         string `json:"etag,omitempty"`
 	Generation   string `json:"generation,omitempty"`
 	StorageClass string `json:"storage_class,omitempty"`
+
+	// What Open needs, so that an object of a list can be fetched without a
+	// Stat. On S3, Pin.KMS stays false: a list does not say how an object is
+	// encrypted.
+	Pin    Pin    `json:"-"`
+	CRC32C string `json:"-"` // as GCS writes it; "" when there is none
 }
 
 // Page is one upstream page, in upstream's order: Entries from List, Versions
@@ -82,7 +93,7 @@ type Ref struct {
 	Bucket, Key, Version string
 }
 
-// Pin holds a read to the content Stat saw: S3 uses the ETag, and Version when
+// Pin holds a read to the content Stat or List saw: S3 uses the ETag, and Version when
 // the caller named one; GCS uses Version (the generation). KMS says that the
 // content is encrypted with a key of the key service, whose refusal Open can
 // then name.

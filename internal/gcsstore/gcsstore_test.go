@@ -49,7 +49,13 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func newFake(t *testing.T, script ...answer) (*Store, *fake) {
 	t.Helper()
 	f := &fake{script: script}
-	srv := httptest.NewServer(f)
+	return connect(t, f), f
+}
+
+// connect makes a Store whose GCS is h.
+func connect(t *testing.T, h http.Handler) *Store {
+	t.Helper()
+	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	s := New("proj", "")
 	s.base, s.backoff, s.tokens.backoff = srv.URL+"/storage/v1", time.Millisecond, time.Millisecond
@@ -58,7 +64,7 @@ func newFake(t *testing.T, script ...answer) (*Store, *fake) {
 		minted++
 		return &oauth2.Token{AccessToken: fmt.Sprintf("tok%d", minted), Expiry: time.Now().Add(time.Hour)}, nil, nil
 	}
-	return s, f
+	return s
 }
 
 func jsonError(status int, reason string) answer {
@@ -84,15 +90,15 @@ var ctx = context.Background()
 
 func TestList(t *testing.T) {
 	s, f := newFake(t, answer{status: 200, body: `{"kind":"storage#objects","nextPageToken":"NEXT","prefixes":["logs/2026/"],"items":[
-		{"name":"logs/a b","size":"12","updated":"2026-01-02T03:04:05.678Z","etag":"CJ=","generation":"17","storageClass":"STANDARD"},
+		{"name":"logs/a b","size":"12","updated":"2026-01-02T03:04:05.678Z","etag":"CJ=","generation":"17","storageClass":"STANDARD","crc32c":"AAAAAA==","kmsKeyName":"a/key"},
 		{"name":"logs/empty","size":"0","generation":"18"}]}`})
 	p, err := s.List(ctx, store.ListQuery{Bucket: "bkt", Prefix: "logs/", Delimiter: "/", Token: "TOK", Max: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := store.Page{Prefixes: []string{"logs/2026/"}, Next: "NEXT", Entries: []store.Entry{
-		{Key: "logs/a b", Size: 12, Updated: "2026-01-02T03:04:05Z", ETag: "CJ=", Generation: "17", StorageClass: "STANDARD"},
-		{Key: "logs/empty", Generation: "18"},
+		{Key: "logs/a b", Size: 12, Updated: "2026-01-02T03:04:05Z", ETag: "CJ=", Generation: "17", StorageClass: "STANDARD", Pin: store.Pin{Version: "17", KMS: true}, CRC32C: "AAAAAA=="},
+		{Key: "logs/empty", Generation: "18", Pin: store.Pin{Version: "18"}},
 	}}
 	if fmt.Sprint(p) != fmt.Sprint(want) {
 		t.Errorf("got  %+v\nwant %+v", p, want)

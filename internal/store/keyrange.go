@@ -1,0 +1,47 @@
+package store
+
+import (
+	"github.com/nlink-jp/mcptool"
+
+	"github.com/nlink-jp/bucket-mcp/internal/toolerr"
+)
+
+// Ranged reports whether q narrows the list to a key range.
+func (q ListQuery) Ranged() bool { return q.After != "" || q.Before != "" }
+
+// Within cuts a page upstream sent down to q's key range. At the first key
+// past the end the list is over, so there is no next page: that rests on the
+// order, and a page out of order is refused, because stopping in one would
+// lose entries without a word.
+func (q ListQuery) Within(p Page) (Page, error) {
+	if !q.Ranged() {
+		return p, nil
+	}
+	var kept []Entry
+	last := ""
+	for i, e := range p.Entries {
+		if i > 0 && e.Key <= last {
+			return Page{}, OutOfOrder()
+		}
+		last = e.Key
+		if q.Before != "" && e.Key >= q.Before {
+			p.Next = ""
+			continue // the rest is still checked for its order
+		}
+		if e.Key > q.After {
+			kept = append(kept, e)
+		}
+	}
+	p.Entries = kept
+	return p, nil
+}
+
+// OutOfOrder is the refusal of a list whose keys do not ascend.
+func OutOfOrder() error {
+	return mcptool.NewError(toolerr.CodeUpstreamError, "the provider's list is not in the order of its keys, so a key range cannot be taken from it")
+}
+
+// NoRange is the refusal of a key range by ListVersions, which no tool sends.
+func NoRange() error {
+	return mcptool.NewError(toolerr.CodeInternalError, "a key range was asked of a list of versions")
+}

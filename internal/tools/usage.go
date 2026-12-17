@@ -45,9 +45,10 @@ byte for byte: do not percent-encode it; ? and # are ordinary characters.
 - list_buckets(provider, max_entries, continuation_token)
   provider is s3 or gcs. On GCS, unreachable names buckets that could not be
   asked; no later page has them.
-- list_objects(uri, delimiter, max_entries, continuation_token)
+- list_objects(uri, delimiter, key_after, key_before, max_entries, continuation_token)
   uri ends in a prefix, which may be empty. One level at a time: deeper levels
-  are in prefixes. delimiter "" lists everything below the prefix.
+  are in prefixes. delimiter "" lists everything below the prefix. Narrow it
+  (see Periods) rather than page from the beginning.
 - list_object_versions(uri, delimiter, max_entries, continuation_token)
   Every version below a prefix, deleted ones included. S3 gives the newest of
   a key first, GCS the oldest first. On S3, delete_marker true is a deletion:
@@ -67,6 +68,19 @@ byte for byte: do not percent-encode it; ? and # are ordinary characters.
 version is one that list_object_versions gave; without it, the current one.
 
 All sizes and offsets are bytes; all times are UTC.
+
+## Periods
+
+Keys that hold a time, as logs do, are narrowed by their names. One day is a
+prefix that ends inside a name: s3://logs/E1ABC.2026-12-17. A longer period is
+a range of keys: with uri s3://logs/E1ABC., key_after E1ABC.2026-12-15 and
+key_before E1ABC.2026-12-18 give the 15th, 16th and 17th.
+
+Both ends are whole keys, or beginnings of them: they start with the prefix in
+uri, and need not exist. Neither end is included. Keys are compared byte by
+byte, so this works where the time is written from the year down with leading
+zeros. A range is listed without levels. Nothing is narrowed by the time an
+object was written.
 
 ## Going on
 
