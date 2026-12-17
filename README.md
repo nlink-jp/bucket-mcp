@@ -280,7 +280,9 @@ with `--config`. In a JSON registration (here nagent's `mcp.json`):
   `"--config <file>"`, the server fails to start with `unknown flag`: an MCP
   client does not pass `args` through a shell, so one element is one argument.
 - Write the file's absolute path. The server expands a leading `~/`, but not
-  environment variables such as `$HOME`.
+  environment variables such as `$HOME` (some clients expand those).
+- For nagent's one-shot runs, pass `--allow 'mcp__bucket-mcp-other__*'` for this
+  registration too.
 
 In Claude Code, this command adds it:
 

@@ -160,7 +160,7 @@ func TestANamedFileUnderTheHomeDirectory(t *testing.T) {
 	}
 
 	const hint = "give an absolute path"
-	for _, path := range []string{"~someone/other.toml", "$HOME/sub/other.toml", "sub/other.toml", "~"} {
+	for _, path := range []string{"~someone/other.toml", `~\sub\other.toml`, "$HOME/sub/other.toml", "sub/other.toml", "~"} {
 		if _, err := Load(path, true); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), hint) {
 			t.Errorf("%q: %v, want the path and %q", path, err, hint)
 		}

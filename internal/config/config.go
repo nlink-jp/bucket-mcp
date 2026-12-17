@@ -102,14 +102,15 @@ func DefaultPath() (string, error) {
 // starts the server without a shell, so nothing else would do it. No other
 // shell notation is expanded.
 func expandHome(path string) (string, error) {
-	if len(path) < 2 || path[0] != '~' || !os.IsPathSeparator(path[1]) {
+	rest, ok := strings.CutPrefix(path, "~/")
+	if !ok {
 		return path, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", errors.New("the home directory is unknown; give --config an absolute path")
 	}
-	return filepath.Join(home, path[2:]), nil
+	return filepath.Join(home, rest), nil
 }
 
 // Load reads the config. named says the operator gave path with --config: then

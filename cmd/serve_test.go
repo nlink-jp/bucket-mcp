@@ -298,6 +298,8 @@ func TestNoDownloadReachesTheConfigs(t *testing.T) {
 		{filepath.Join(dir, "dev.toml"), filepath.Dir(dir), "dev.toml"},
 		{filepath.Join(dir, "dev.toml"), filepath.Dir(dir), "prod.toml"},
 		{filepath.Join(dir, "dev.toml"), filepath.Join(home, ".config"), "config.toml"},
+		{"~/elsewhere/bucket-mcp/dev.toml", filepath.Dir(dir), "dev.toml"},
+		{"~/elsewhere/bucket-mcp/dev.toml", filepath.Dir(dir), "prod.toml"},
 		{link, filepath.Dir(linked), "real.toml"},
 		{link, filepath.Dir(linked), "prod.toml"},
 	} {
